@@ -1,0 +1,79 @@
+# ===== CMake / сборка =====
+build/
+out/
+cmake-build-*/
+CMakeCache.txt
+CMakeFiles/
+CMakeScripts/
+Testing/
+compile_commands.json
+*.cmake.tmp
+*.ninja
+.ninja_deps
+.ninja_log
+cmake_install.cmake
+install_manifest.txt
+
+# ===== Qt =====
+*.user
+*.user.*
+*.autosave
+.qmake.stash
+.qmlc
+*.qmlc
+moc_*.cpp
+moc_*.h
+ui_*.h
+qrc_*.cpp
+*.moc
+*.qrc.depends
+
+# ===== Visual Studio 2022 =====
+.vs/
+*.sln
+*.vcxproj
+*.vcxproj.filters
+*.vcxproj.user
+*.suo
+*.sdf
+*.opensdf
+*.opendb
+ipch/
+x64/
+Debug/
+Release/
+*.tlog
+*.lastbuildstate
+
+# ===== CLion / IDE =====
+.idea/
+*.iml
+
+# ===== Android =====
+local.properties
+.gradle/
+*.apk
+*.aab
+*.ap_
+*.keystore
+!debug.keystore
+.cxx/
+android-build/
+
+# ===== Данные хаба (не коммитим!) =====
+hub/data/
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# ===== Прочее =====
+*.log
+*.tmp
+*.bak
+Thumbs.db
+Desktop.ini
+.DS_Store
