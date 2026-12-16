@@ -22,7 +22,7 @@ Item {
                 id: notice
                 anchors.fill: parent
                 anchors.margins: 12
-                text: qsTr("Демонстрационные состояния без сетевой активности. Сопряжение и синхронизация будут реализованы в следующих задачах.")
+                text: qsTr("Показано только это локальное устройство. Сопряжение, состояние передачи и синхронизация ожидают следующего этапа; сетевая активность сейчас не выполняется.")
                 color: Theme.accent
                 wrapMode: Text.Wrap
                 verticalAlignment: Text.AlignVCenter
@@ -55,14 +55,15 @@ Item {
                                 Layout.fillWidth: true
                                 AppField {
                                     text: modelData.name
-                                    enabled: !modelData.revoked
+                                    enabled: modelData.current && !modelData.revoked
                                     Layout.fillWidth: true
                                     onEditingFinished: appRepository.renameDevice(modelData.id, text)
                                 }
                                 AppButton {
                                     text: modelData.revoked ? qsTr("Доступ отозван") : qsTr("Отозвать")
                                     variant: "ghost"
-                                    enabled: !modelData.current && !modelData.revoked
+                                    visible: !modelData.current
+                                    enabled: false
                                     onClicked: appRepository.revokeDevice(modelData.id)
                                 }
                             }
@@ -74,14 +75,14 @@ Item {
                             RowLayout {
                                 Layout.fillWidth: true
                                 Text {
-                                    text: modelData.revoked ? qsTr("Новые сеансы запрещены в mock-состоянии")
-                                        : (modelData.available ? qsTr("● Доступно") : qsTr("Последняя доступность: %1").arg(modelData.lastSeen))
-                                    color: modelData.revoked ? Theme.danger : (modelData.available ? Theme.success : Theme.textMuted)
+                                    text: modelData.current ? qsTr("● Локальное устройство · сеть не подключена")
+                                        : qsTr("Ожидает следующего этапа")
+                                    color: Theme.textMuted
                                     wrapMode: Text.Wrap
                                     Layout.fillWidth: true
                                 }
                                 Text {
-                                    text: modelData.pending ? qsTr("Есть непереданные изменения") : qsTr("Нет непереданных изменений")
+                                    text: qsTr("Состояние передачи пока недоступно")
                                     color: Theme.textMuted
                                     font.pixelSize: 12
                                 }

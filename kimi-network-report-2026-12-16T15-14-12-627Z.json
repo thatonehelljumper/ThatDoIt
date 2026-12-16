@@ -1,0 +1,148 @@
+{
+  "id": "3bbf253b-a1b0-427c-8401-a80d9ecbd79e",
+  "capturedAt": "2026-12-16T15:14:12.627Z",
+  "appVersion": "3.2.33",
+  "desktop": {
+    "chromium": {
+      "status": "reachable",
+      "httpStatus": 200,
+      "elapsedMs": 508
+    },
+    "chromiumDirect": {
+      "status": "reachable",
+      "httpStatus": 200,
+      "elapsedMs": 641
+    },
+    "relay": {
+      "proxySource": "chromium-session",
+      "proxyResolution": "direct",
+      "defaultCa": {
+        "status": "reachable",
+        "elapsedMs": 1791,
+        "trustSetSha256": "6e3e515ed22ef0ba47f5d76a1420169370f9e3ec9b1b101296aa56b44ff339a6",
+        "httpStatus": 401
+      },
+      "systemCa": {
+        "status": "reachable",
+        "elapsedMs": 1878,
+        "trustSetSha256": "ba525914afec1c7bdda4f118dcd780a360d2cd3342fcfb951dd81ee678643524",
+        "httpStatus": 401
+      },
+      "source": "system",
+      "currentCa": {
+        "status": "reachable",
+        "elapsedMs": 1878,
+        "trustSetSha256": "ba525914afec1c7bdda4f118dcd780a360d2cd3342fcfb951dd81ee678643524",
+        "httpStatus": 401
+      },
+      "direct": {
+        "status": "reachable",
+        "elapsedMs": 1878,
+        "trustSetSha256": "ba525914afec1c7bdda4f118dcd780a360d2cd3342fcfb951dd81ee678643524",
+        "httpStatus": 401
+      },
+      "certificateIsolation": {
+        "status": "not-applicable",
+        "candidateCount": 0,
+        "testedCount": 0,
+        "attemptLimit": 10
+      }
+    },
+    "proxyEnvironment": {
+      "http": false,
+      "https": false,
+      "all": false,
+      "noProxy": false
+    }
+  },
+  "daimon": {
+    "status": "checked",
+    "result": {
+      "runId": "3bbf253b-a1b0-427c-8401-a80d9ecbd79e",
+      "checkedAt": "2026-12-16T15:14:04.695Z",
+      "nodeVersion": "v24.21.0",
+      "source": "daemon-runtime",
+      "target": "configured-kimi-gateway",
+      "proxyEnvironment": {
+        "source": "daemon-process-environment",
+        "variables": [
+          {
+            "name": "http_proxy",
+            "present": false,
+            "hasCredentials": false
+          },
+          {
+            "name": "HTTP_PROXY",
+            "present": false,
+            "hasCredentials": false
+          },
+          {
+            "name": "https_proxy",
+            "present": false,
+            "hasCredentials": false
+          },
+          {
+            "name": "HTTPS_PROXY",
+            "present": false,
+            "hasCredentials": false
+          },
+          {
+            "name": "all_proxy",
+            "present": false,
+            "hasCredentials": false
+          },
+          {
+            "name": "ALL_PROXY",
+            "present": false,
+            "hasCredentials": false
+          },
+          {
+            "name": "no_proxy",
+            "present": false
+          },
+          {
+            "name": "NO_PROXY",
+            "present": false
+          }
+        ]
+      },
+      "defaultCa": {
+        "status": "reachable",
+        "elapsedMs": 2672,
+        "trustSetSha256": "6e3e515ed22ef0ba47f5d76a1420169370f9e3ec9b1b101296aa56b44ff339a6",
+        "httpStatus": 405,
+        "proxyDispatcherInstalled": false
+      },
+      "systemCa": {
+        "status": "reachable",
+        "elapsedMs": 5752,
+        "trustSetSha256": "ba525914afec1c7bdda4f118dcd780a360d2cd3342fcfb951dd81ee678643524",
+        "httpStatus": 405,
+        "proxyDispatcherInstalled": false
+      },
+      "currentCa": {
+        "status": "reachable",
+        "elapsedMs": 1469,
+        "trustSetSha256": "ba525914afec1c7bdda4f118dcd780a360d2cd3342fcfb951dd81ee678643524",
+        "httpStatus": 405,
+        "routeSummary": {
+          "switched": false,
+          "finalRoute": "direct"
+        }
+      },
+      "direct": {
+        "status": "reachable",
+        "elapsedMs": 3721,
+        "trustSetSha256": "ba525914afec1c7bdda4f118dcd780a360d2cd3342fcfb951dd81ee678643524",
+        "httpStatus": 405,
+        "proxyDispatcherInstalled": false
+      },
+      "certificateIsolation": {
+        "status": "not-applicable",
+        "candidateCount": 0,
+        "testedCount": 0,
+        "attemptLimit": 10
+      }
+    }
+  }
+}

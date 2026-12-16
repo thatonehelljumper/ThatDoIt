@@ -1,8 +1,11 @@
 #include "ui/RepositoryAdapter.h"
 
 #include "core/Validation.h"
+#include "platform/ImagePicker.h"
+#include "storage/SqliteRepository.h"
 
 #include <QDateTime>
+#include <QSettings>
 
 namespace ThatDoIt {
 
@@ -13,38 +16,38 @@ RepositoryAdapter::RepositoryAdapter(
     , m_applicationVersion(std::move(applicationVersion))
 {
     Q_ASSERT(m_repository);
+    m_sqliteRepository = qobject_cast<SqliteRepository *>(m_repository);
     connect(m_repository, &IAppRepository::spacesChanged, this, &RepositoryAdapter::bumpRevision);
     connect(m_repository, &IAppRepository::entriesChanged, this, [this](const QString &, const QDate &) {
         bumpRevision();
     });
+    if (m_sqliteRepository) {
+        connect(m_sqliteRepository, &SqliteRepository::attachmentsChanged,
+            this, [this](const QString &) { bumpRevision(); });
+    }
 
-    m_notifications = {
-        {createId(), QStringLiteral("Синхронизация не подключена"),
-            QStringLiteral("Это демонстрационное уведомление. Сетевой обмен будет добавлен на следующем этапе."),
-            QStringLiteral("info"), false},
-        {createId(), QStringLiteral("Проверьте макет на телефоне"),
-            QStringLiteral("На узком экране навигация, история и задача открываются отдельными панелями."),
-            QStringLiteral("info"), false},
-    };
+    QSettings settings;
+    m_profileName = settings.value(QStringLiteral("profile/name"), m_profileName).toString();
+    m_deviceName = settings.value(QStringLiteral("device/name"), m_deviceName).toString();
+    m_showCompleted = settings.value(QStringLiteral("view/show_completed"), false).toBool();
 
     Device current;
-    current.id = createId();
-    current.ownerId = createId();
+    current.id = m_sqliteRepository ? m_sqliteRepository->deviceId() : createId();
+    current.ownerId = m_sqliteRepository ? m_sqliteRepository->authorId() : createId();
     current.name = m_deviceName;
+#ifdef Q_OS_ANDROID
+    current.platform = Device::Platform::Android;
+#else
     current.platform = Device::Platform::Windows;
-    current.lastSeenAt = QDateTime::currentDateTimeUtc();
-    current.lastSyncedAt = QDateTime();
+#endif
     m_devices.push_back(current);
+}
 
-    Device phone;
-    phone.id = createId();
-    phone.ownerId = current.ownerId;
-    phone.name = QStringLiteral("Телефон Android");
-    phone.platform = Device::Platform::Android;
-    phone.lastSeenAt = current.lastSeenAt.addDays(-2);
-    phone.lastSyncedAt = QDateTime();
-    phone.hasPendingChanges = true;
-    m_devices.push_back(phone);
+QString RepositoryAdapter::storageDescription() const
+{
+    if (m_sqliteRepository && m_sqliteRepository->isOpen())
+        return QStringLiteral("SQLite · %1").arg(m_sqliteRepository->databasePath());
+    return QStringLiteral("Временный репозиторий · память текущего запуска");
 }
 
 QVariantList RepositoryAdapter::notifications() const
@@ -76,7 +79,7 @@ QVariantList RepositoryAdapter::devices() const
             {QStringLiteral("name"), device.name},
             {QStringLiteral("platform"), platform},
             {QStringLiteral("current"), device.id == m_devices.first().id},
-            {QStringLiteral("available"), device.id == m_devices.first().id && !device.revoked},
+            {QStringLiteral("available"), false},
             {QStringLiteral("lastSeen"), device.lastSeenAt.isValid()
                     ? device.lastSeenAt.toLocalTime().toString(QStringLiteral("d MMM yyyy, HH:mm"))
                     : QStringLiteral("Никогда")},
@@ -103,20 +106,34 @@ int RepositoryAdapter::unreadNotifications() const
 void RepositoryAdapter::setProfileName(const QString &value)
 {
     const QString cleaned = value.trimmed();
-    if (cleaned.isEmpty() || cleaned == m_profileName)
+    if (cleaned.isEmpty()) {
+        apply(false, QStringLiteral("Название профиля не должно быть пустым."));
+        return;
+    }
+    if (cleaned == m_profileName)
         return;
     m_profileName = cleaned;
+    QSettings settings;
+    settings.setValue(QStringLiteral("profile/name"), m_profileName);
+    settings.sync();
     emit settingsChanged();
 }
 
 void RepositoryAdapter::setDeviceName(const QString &value)
 {
     const QString cleaned = value.trimmed();
-    if (cleaned.isEmpty() || cleaned == m_deviceName)
+    if (cleaned.isEmpty()) {
+        apply(false, QStringLiteral("Название устройства не должно быть пустым."));
+        return;
+    }
+    if (cleaned == m_deviceName)
         return;
     m_deviceName = cleaned;
     if (!m_devices.isEmpty())
         m_devices[0].name = cleaned;
+    QSettings settings;
+    settings.setValue(QStringLiteral("device/name"), m_deviceName);
+    settings.sync();
     emit settingsChanged();
     emit mockStateChanged();
 }
@@ -126,6 +143,9 @@ void RepositoryAdapter::setShowCompleted(bool value)
     if (m_showCompleted == value)
         return;
     m_showCompleted = value;
+    QSettings settings;
+    settings.setValue(QStringLiteral("view/show_completed"), m_showCompleted);
+    settings.sync();
     emit settingsChanged();
 }
 
@@ -321,6 +341,51 @@ bool RepositoryAdapter::moveEntry(const QString &entryId, int direction)
     return apply(true, {});
 }
 
+QVariantList RepositoryAdapter::attachments(const QString &entryId) const
+{
+    QVariantList result;
+    if (!m_sqliteRepository)
+        return result;
+    const QVector<AttachmentMetadata> values = m_sqliteRepository->attachments(entryId);
+    for (const AttachmentMetadata &value : values) {
+        const QString path = m_sqliteRepository->attachmentBlobPath(value.sha256);
+        result.push_back(QVariantMap{
+            {QStringLiteral("sha256"), value.sha256},
+            {QStringLiteral("size"), value.size},
+            {QStringLiteral("mimeType"), value.mimeType},
+            {QStringLiteral("displayName"), value.displayName},
+            {QStringLiteral("available"), !path.isEmpty()},
+            {QStringLiteral("url"), path.isEmpty() ? QVariant() : QVariant(QUrl::fromLocalFile(path))},
+        });
+    }
+    return result;
+}
+
+bool RepositoryAdapter::addImageAttachment(const QString &entryId, const QUrl &source)
+{
+    if (!m_sqliteRepository)
+        return apply(false, QStringLiteral("Вложения доступны только с локальным хранилищем SQLite."));
+    if (source.isEmpty())
+        return false;
+    QString error;
+    const auto metadata = m_sqliteRepository->addImageAttachment(entryId, source, &error);
+    return apply(metadata.has_value(), error);
+}
+
+bool RepositoryAdapter::pickImageAttachment(const QString &entryId)
+{
+    const QUrl source = ImagePicker::pickImage();
+    return source.isEmpty() ? false : addImageAttachment(entryId, source);
+}
+
+bool RepositoryAdapter::removeAttachment(const QString &entryId, const QString &sha256)
+{
+    if (!m_sqliteRepository)
+        return apply(false, QStringLiteral("Вложения доступны только с локальным хранилищем SQLite."));
+    QString error;
+    return apply(m_sqliteRepository->removeAttachment(entryId, sha256, &error), error);
+}
+
 void RepositoryAdapter::markNotificationRead(const QString &notificationId)
 {
     for (MockNotification &notification : m_notifications) {
@@ -347,33 +412,18 @@ void RepositoryAdapter::markAllNotificationsRead()
 
 bool RepositoryAdapter::renameDevice(const QString &deviceId, const QString &name)
 {
+    if (m_devices.isEmpty() || deviceId != m_devices.first().id)
+        return apply(false, QStringLiteral("Сопряжённые устройства появятся после подключения синхронизации."));
     if (name.trimmed().isEmpty())
         return apply(false, QStringLiteral("Название устройства не должно быть пустым."));
-    for (Device &device : m_devices) {
-        if (device.id == deviceId) {
-            device.name = name.trimmed();
-            if (device.id == m_devices.first().id)
-                m_deviceName = device.name;
-            emit mockStateChanged();
-            emit settingsChanged();
-            return apply(true, {});
-        }
-    }
-    return apply(false, QStringLiteral("Устройство не найдено."));
+    setDeviceName(name);
+    return apply(true, {});
 }
 
 bool RepositoryAdapter::revokeDevice(const QString &deviceId)
 {
-    if (!m_devices.isEmpty() && deviceId == m_devices.first().id)
-        return apply(false, QStringLiteral("Текущее устройство нельзя отозвать."));
-    for (Device &device : m_devices) {
-        if (device.id == deviceId) {
-            device.revoked = true;
-            emit mockStateChanged();
-            return apply(true, {});
-        }
-    }
-    return apply(false, QStringLiteral("Устройство не найдено."));
+    Q_UNUSED(deviceId)
+    return apply(false, QStringLiteral("Отзыв устройств будет доступен после подключения синхронизации."));
 }
 
 QVariantMap RepositoryAdapter::entryMap(const Entry &entry)

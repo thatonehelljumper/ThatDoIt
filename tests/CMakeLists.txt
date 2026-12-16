@@ -57,7 +57,7 @@ add_test(NAME ui.mock_repository COMMAND thatdoit_ui_tests)
 
 include("${Qt6Sql_DIR}/Qt6QSQLiteDriverPluginConfig.cmake" OPTIONAL)
 if(TARGET Qt6::QSQLiteDriverPlugin)
-    set_property(TEST storage.domain storage.attachments sync.core APPEND PROPERTY ENVIRONMENT
+    set_property(TEST storage.domain storage.attachments sync.core ui.mock_repository APPEND PROPERTY ENVIRONMENT
         "QT_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::QSQLiteDriverPlugin>/.."
     )
 endif()

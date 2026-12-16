@@ -8,8 +8,10 @@
 
 namespace ThatDoIt {
 
-// QML-facing boundary. QML screens know this adapter, not MockAppRepository;
-// replacing the underlying IAppRepository requires no screen changes.
+class SqliteRepository;
+
+// QML-facing boundary. Screens use the shared repository contract; concrete
+// SQLite capabilities are exposed only for the local attachment integration.
 class RepositoryAdapter final : public QObject
 {
     Q_OBJECT
@@ -18,6 +20,7 @@ class RepositoryAdapter final : public QObject
     Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
     Q_PROPERTY(QString applicationVersion READ applicationVersion CONSTANT)
+    Q_PROPERTY(QString storageDescription READ storageDescription CONSTANT)
     Q_PROPERTY(QString profileName READ profileName WRITE setProfileName NOTIFY settingsChanged)
     Q_PROPERTY(QString deviceName READ deviceName WRITE setDeviceName NOTIFY settingsChanged)
     Q_PROPERTY(bool showCompleted READ showCompleted WRITE setShowCompleted NOTIFY settingsChanged)
@@ -32,6 +35,7 @@ public:
     [[nodiscard]] int revision() const { return m_revision; }
     [[nodiscard]] QString lastError() const { return m_lastError; }
     [[nodiscard]] QString applicationVersion() const { return m_applicationVersion; }
+    [[nodiscard]] QString storageDescription() const;
     [[nodiscard]] QString profileName() const { return m_profileName; }
     [[nodiscard]] QString deviceName() const { return m_deviceName; }
     [[nodiscard]] bool showCompleted() const { return m_showCompleted; }
@@ -72,6 +76,11 @@ public:
     Q_INVOKABLE bool deleteEntry(const QString &entryId);
     Q_INVOKABLE bool moveEntry(const QString &entryId, int direction);
 
+    Q_INVOKABLE QVariantList attachments(const QString &entryId) const;
+    Q_INVOKABLE bool addImageAttachment(const QString &entryId, const QUrl &source);
+    Q_INVOKABLE bool pickImageAttachment(const QString &entryId);
+    Q_INVOKABLE bool removeAttachment(const QString &entryId, const QString &sha256);
+
     Q_INVOKABLE void markNotificationRead(const QString &notificationId);
     Q_INVOKABLE void markAllNotificationsRead();
     Q_INVOKABLE bool renameDevice(const QString &deviceId, const QString &name);
@@ -99,6 +108,7 @@ private:
     void bumpRevision();
 
     IAppRepository *m_repository;
+    SqliteRepository *m_sqliteRepository = nullptr;
     QString m_applicationVersion;
     QString m_lastError;
     QString m_profileName = QStringLiteral("Николай");

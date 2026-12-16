@@ -1,7 +1,8 @@
-#include "ui/MockAppRepository.h"
+#include "storage/SqliteRepository.h"
 #include "ui/RepositoryAdapter.h"
 
-#include <QGuiApplication>
+#include <QApplication>
+#include <QMessageBox>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
@@ -10,17 +11,22 @@
 
 int main(int argc, char *argv[])
 {
-    QGuiApplication app(argc, argv);
+    QApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("ThatDoIt"));
     QCoreApplication::setApplicationVersion(QStringLiteral(THATDOIT_VERSION));
     QCoreApplication::setOrganizationName(QStringLiteral("ThatDoIt"));
     QQuickStyle::setStyle(QStringLiteral("Fusion"));
 
-    // The QML adapter depends only on IAppRepository. T04 can replace this mock
-    // with persistent storage without changing the screens.
-    ThatDoIt::MockAppRepository mockRepository;
+    ThatDoIt::SqliteRepository repository;
+    QString storageError;
+    if (!repository.open(&storageError)) {
+        QMessageBox::critical(nullptr, QStringLiteral("ThatDoIt"),
+            QObject::tr("Не удалось открыть локальное хранилище.\n%1").arg(storageError));
+        return 1;
+    }
+
     ThatDoIt::RepositoryAdapter repositoryAdapter(
-        &mockRepository, QStringLiteral(THATDOIT_VERSION));
+        &repository, QStringLiteral(THATDOIT_VERSION));
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("appRepository"), &repositoryAdapter);

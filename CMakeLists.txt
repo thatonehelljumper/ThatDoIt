@@ -8,7 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Quick QuickControls2)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Quick QuickControls2 Sql Widgets)
 
 qt_standard_project_setup(REQUIRES 6.8)
 
@@ -23,7 +23,7 @@ qt_add_executable(ThatDoIt
 )
 
 foreach(qml_file IN ITEMS
-        Main.qml Theme.qml AppButton.qml AppField.qml NavigationPane.qml EntryRow.qml
+        Main.qml Theme.qml AppButton.qml AppField.qml NavigationPane.qml EntryRow.qml AttachmentList.qml
         DayView.qml HistoryPanel.qml HomeView.qml PlannerView.qml TaskPanel.qml
         SearchView.qml NotificationsView.qml DevicesView.qml SettingsView.qml)
     set_source_files_properties("src/ui/${qml_file}" PROPERTIES QT_RESOURCE_ALIAS "${qml_file}")
@@ -40,6 +40,7 @@ qt_add_qml_module(ThatDoIt
         src/ui/AppField.qml
         src/ui/NavigationPane.qml
         src/ui/EntryRow.qml
+        src/ui/AttachmentList.qml
         src/ui/DayView.qml
         src/ui/HistoryPanel.qml
         src/ui/HomeView.qml
@@ -57,9 +58,11 @@ target_compile_definitions(ThatDoIt PRIVATE
 
 target_link_libraries(ThatDoIt PRIVATE
     ThatDoIt::Core
+    ThatDoIt::Storage
     ThatDoIt::UI
     Qt6::Quick
     Qt6::QuickControls2
+    Qt6::Widgets
 )
 
 set_target_properties(ThatDoIt PROPERTIES

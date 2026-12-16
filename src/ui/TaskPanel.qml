@@ -169,6 +169,11 @@ Item {
                 onClicked: root.save()
             }
 
+            AttachmentList {
+                entryId: root.entryId
+                Layout.fillWidth: true
+            }
+
             Rectangle { height: 1; Layout.fillWidth: true; color: Theme.border; Layout.topMargin: 6 }
 
             RowLayout {

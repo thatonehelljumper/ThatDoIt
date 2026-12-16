@@ -20,7 +20,7 @@ Item {
                 font.bold: true
             }
             Text {
-                text: qsTr("Эти параметры реально меняют текущий mock-сеанс. Постоянное хранение настроек будет подключено вместе с локальным MVP.")
+                text: qsTr("Названия и показ выполненных сохраняются на этом устройстве и восстанавливаются после перезапуска.")
                 color: Theme.textMuted
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
@@ -86,8 +86,8 @@ Item {
                     anchors.fill: parent
                     anchors.margins: 16
                     Text { text: "ThatDoIt " + appRepository.applicationVersion; color: Theme.text }
-                    Text { text: qsTr("Хранилище: MockAppRepository · память текущего запуска"); color: Theme.textMuted; wrapMode: Text.Wrap; Layout.fillWidth: true }
-                    Text { text: qsTr("SQLite и сетевая синхронизация на этом экране не имитируются."); color: Theme.textMuted; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                    Text { text: qsTr("Хранилище: %1").arg(appRepository.storageDescription); color: Theme.textMuted; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                    Text { text: qsTr("Сетевая синхронизация ожидает следующего этапа и здесь не имитируется."); color: Theme.textMuted; wrapMode: Text.Wrap; Layout.fillWidth: true }
                 }
             }
         }

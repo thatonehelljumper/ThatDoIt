@@ -78,8 +78,8 @@ public:
     bool resolveConflict(
         const Id &conflictId, const Id &selectedOperationId, QString *errorMessage = nullptr);
 
-    // Attachment methods live on the concrete backend until the T04 UI adapter;
-    // the existing IAppRepository/MockAppRepository contract stays unchanged.
+    // The UI adapter exposes these concrete local attachment capabilities to QML;
+    // the shared IAppRepository contract remains independent of file storage.
     [[nodiscard]] std::optional<AttachmentMetadata> addImageAttachment(
         const Id &entryId, const QUrl &source, QString *errorMessage = nullptr);
     bool removeAttachment(const Id &entryId, const QString &sha256, QString *errorMessage = nullptr);

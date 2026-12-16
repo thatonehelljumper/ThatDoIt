@@ -135,6 +135,13 @@ Rectangle {
             }
         }
 
+        AttachmentList {
+            width: parent.width - 34
+            x: 34
+            entryId: root.item.id
+            compact: true
+        }
+
         RowLayout {
             Layout.leftMargin: 34
             visible: !root.item.completed

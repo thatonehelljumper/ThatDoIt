@@ -23,7 +23,7 @@ Item {
             }
         }
         Text {
-            text: qsTr("Внутренние уведомления приложения. Напоминания и push не входят в этот этап.")
+            text: qsTr("Сетевые уведомления о конфликтах, сопряжении и ошибках ожидают следующего этапа. Напоминания и push не входят в этот этап.")
             color: Theme.textMuted
             wrapMode: Text.Wrap
             Layout.fillWidth: true
