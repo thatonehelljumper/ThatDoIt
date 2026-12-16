@@ -1,6 +1,8 @@
 # ===== CMake / сборка =====
 build/
+build-*/
 out/
+dist/
 cmake-build-*/
 CMakeCache.txt
 CMakeFiles/
@@ -60,7 +62,16 @@ local.properties
 .cxx/
 android-build/
 
-# ===== Данные хаба (не коммитим!) =====
+# ===== Готовые пакеты и дистрибутивы =====
+*.zip
+
+# ===== Локальные материалы и инструменты для агентов =====
+.kimi-setup/
+.kimi-verify/
+docs/mvp.local.md
+docs/agent-tasks.local.md
+
+# ===== Локальные данные приложения (не коммитим!) =====
 hub/data/
 data/
 *.db
