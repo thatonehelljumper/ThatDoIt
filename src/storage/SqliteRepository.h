@@ -1,0 +1,125 @@
+#pragma once
+
+#include "core/IAppRepository.h"
+#include "storage/StoragePaths.h"
+#include "sync/IOperationLog.h"
+
+#include <QSqlDatabase>
+#include <memory>
+
+namespace ThatDoIt {
+
+struct StorageIdentity
+{
+    Id deviceId;
+    Id authorId;
+};
+
+// Local domain repository and operation journal sharing one SQLite connection.
+// Mutations write materialized state and their operations in one transaction.
+class SqliteRepository final : public IAppRepository, public IOperationLog
+{
+    Q_OBJECT
+    Q_DISABLE_COPY(SqliteRepository)
+
+public:
+    explicit SqliteRepository(QObject *parent = nullptr);
+    explicit SqliteRepository(
+        std::unique_ptr<IStoragePaths> paths,
+        StorageIdentity identity = {},
+        QObject *parent = nullptr);
+    ~SqliteRepository() override;
+
+    [[nodiscard]] static const Id &builtInDiaryId();
+
+    bool open(QString *errorMessage = nullptr);
+    [[nodiscard]] bool isOpen() const;
+    [[nodiscard]] QString databasePath() const;
+    [[nodiscard]] int schemaVersion() const;
+    [[nodiscard]] Id deviceId() const;
+    [[nodiscard]] Id authorId() const;
+
+    [[nodiscard]] QVector<Space> spaces() const override;
+    [[nodiscard]] std::optional<Space> space(const Id &spaceId) const override;
+    [[nodiscard]] QVector<Entry> entries(
+        const Id &spaceId, const QDate &date, bool includeCompleted) const override;
+    [[nodiscard]] std::optional<Entry> entry(const Id &entryId) const override;
+    [[nodiscard]] DaySummary daySummary(const Id &spaceId, const QDate &date) const override;
+    [[nodiscard]] QVector<DaySummary> history(
+        const Id &spaceId, const QDate &beforeDate, int limit) const override;
+    [[nodiscard]] QVector<Entry> upcomingEntries(const QDate &fromDate, int limit) const override;
+    [[nodiscard]] QVector<Entry> search(const QString &query) const override;
+
+    bool createSpace(const Space &space, QString *errorMessage = nullptr) override;
+    bool renameSpace(const Id &spaceId, const QString &name, QString *errorMessage = nullptr) override;
+    bool setSpaceSyncScope(
+        const Id &spaceId, Space::SyncScope syncScope, QString *errorMessage = nullptr) override;
+
+    bool createEntry(const Entry &entry, QString *errorMessage = nullptr) override;
+    bool setEntryText(const Id &entryId, const QString &text, QString *errorMessage = nullptr) override;
+    bool setEntryDescription(
+        const Id &entryId, const QString &description, QString *errorMessage = nullptr) override;
+    bool setEntryDate(const Id &entryId, const QDate &date, QString *errorMessage = nullptr) override;
+    bool setEntryPosition(const Id &entryId, qint64 position, QString *errorMessage = nullptr) override;
+    bool setEntryParent(const Id &entryId, const Id &parentId, QString *errorMessage = nullptr) override;
+    bool setEntryCompleted(const Id &entryId, bool completed, QString *errorMessage = nullptr) override;
+    bool deleteEntry(const Id &entryId, QString *errorMessage = nullptr) override;
+    bool restoreEntry(const Id &entryId, QString *errorMessage = nullptr) override;
+
+    bool appendLocal(const Operation &operation, QString *errorMessage = nullptr) override;
+    bool applyRemote(const QVector<Operation> &operations, QString *errorMessage = nullptr) override;
+
+    [[nodiscard]] std::optional<Operation> operation(const Id &opId) const override;
+    [[nodiscard]] QVector<Operation> operations(
+        const Id &deviceId,
+        Operation::Sequence firstSequence,
+        Operation::Sequence lastSequence) const override;
+    [[nodiscard]] Operation::Sequence lastSequence(const Id &deviceId) const override;
+    [[nodiscard]] Operation::CausalState receivedSequences() const override;
+
+private:
+    bool migrate(QString *errorMessage);
+    bool ensureIdentity(QString *errorMessage);
+    bool ensureBuiltInDiary(QString *errorMessage);
+
+    [[nodiscard]] std::optional<Entry> entryRecord(
+        const Id &entryId, bool includeDeleted, bool *deleted = nullptr) const;
+    [[nodiscard]] QVector<Entry> childEntries(const Id &parentId, bool includeDeleted) const;
+    [[nodiscard]] bool hasChildren(const Id &entryId) const;
+
+    bool insertEntryRecord(const Entry &entry, QString *errorMessage);
+    bool insertSpaceRecord(const Space &space, QString *errorMessage);
+    bool shiftSiblingsForInsert(const Entry &entry, QString *errorMessage);
+
+    Operation makeLocalOperation(
+        const Id &spaceId,
+        const Id &entityId,
+        const QString &type,
+        const QJsonObject &payload,
+        const QDateTime &createdAt) const;
+    bool appendLocalInTransaction(Operation operation, QString *errorMessage);
+    bool appendJournal(const Operation &operation, QString *errorMessage);
+    bool advanceReceivedSequence(const Id &deviceId, QString *errorMessage);
+    bool materializeRemote(const Operation &operation, QString *errorMessage);
+
+    bool updateEntryText(const Entry &entry, const QString &text, const QDateTime &now, QString *errorMessage);
+    bool updateEntryDate(const Entry &entry, const QDate &date, const QDateTime &now, QString *errorMessage);
+    bool updateEntryPosition(
+        const Entry &entry, qint64 position, const QDateTime &now, QString *errorMessage);
+    bool updateEntryCompletion(
+        const Entry &entry, bool completed, const QDateTime &now, QString *errorMessage);
+    bool updateEntryDeletion(
+        const Entry &entry, bool deleted, const QDateTime &now, QString *errorMessage);
+
+    std::unique_ptr<IStoragePaths> m_paths;
+    StorageIdentity m_requestedIdentity;
+    QSqlDatabase m_db;
+    QString m_connectionName;
+    QString m_databasePath;
+    Id m_deviceId;
+    Id m_authorId;
+    int m_schemaVersion = 0;
+    bool m_open = false;
+};
+
+} // namespace ThatDoIt
