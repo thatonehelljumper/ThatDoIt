@@ -1,9 +1,11 @@
-find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Network)
 
 # Platform adapters remain independent of storage and transport implementations.
 add_library(thatdoit_platform STATIC
     ImagePicker.h
+    SelfSignedCertificate.h
     ImagePicker.cpp
+    SelfSignedCertificate.cpp
 )
 add_library(ThatDoIt::Platform ALIAS thatdoit_platform)
 
@@ -14,4 +16,9 @@ target_include_directories(thatdoit_platform PUBLIC
 target_link_libraries(thatdoit_platform PUBLIC
     ThatDoIt::Core
     Qt6::Widgets
+    Qt6::Network
 )
+
+if(WIN32)
+    target_link_libraries(thatdoit_platform PRIVATE ncrypt)
+endif()

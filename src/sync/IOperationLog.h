@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/Operation.h"
+#include "sync/SyncProtocol.h"
 
 #include <QVector>
 #include <optional>
@@ -18,6 +18,12 @@ public:
     // Persists remote operations and materializes their state in one transaction.
     // Duplicate operations must be harmless; acknowledgement follows successful commit.
     virtual bool applyRemote(const QVector<Operation> &operations, QString *errorMessage = nullptr) = 0;
+    // Persists operations and acknowledged local-only sequence exclusions atomically.
+    virtual bool applyRemoteBatch(
+        const QVector<Operation> &operations, const OperationRanges &excludedRanges,
+        QString *errorMessage = nullptr);
+    [[nodiscard]] virtual bool isSequenceExcluded(
+        const Id &deviceId, Operation::Sequence sequence) const;
 
     [[nodiscard]] virtual std::optional<Operation> operation(const Id &opId) const = 0;
     // Inclusive sequence range for one author device, ordered by sequence.

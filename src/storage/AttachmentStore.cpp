@@ -212,6 +212,84 @@ std::optional<AttachmentMetadata> AttachmentStore::importImage(
     return accept(errorMessage), metadata;
 }
 
+qint64 AttachmentStore::incomingBlobSize(const QString &sha256) const
+{
+    if (!m_open || !AttachmentPolicy::isValidSha256(sha256))
+        return 0;
+    const QFileInfo info(QDir(m_temporaryDirectory).filePath(sha256 + QStringLiteral(".part")));
+    return info.exists() && info.isFile() ? info.size() : 0;
+}
+
+bool AttachmentStore::receiveBlobChunk(
+    const QString &sha256, qint64 totalSize, qint64 offset, const QByteArray &data, QString *errorMessage)
+{
+    if (!m_open)
+        return reject(errorMessage, QStringLiteral("Attachment storage is not open."));
+    if (!AttachmentPolicy::isValidSha256(sha256))
+        return reject(errorMessage, QStringLiteral("Attachment SHA-256 is invalid."));
+    if (totalSize <= 0 || totalSize > AttachmentPolicy::MaximumImageBytes)
+        return reject(errorMessage, QStringLiteral("Attachment size exceeds the 20 MiB image limit."));
+    if (offset < 0 || offset > totalSize || data.size() > 64 * 1024
+        || offset + data.size() > totalSize || (data.isEmpty() && offset != totalSize)) {
+        return reject(errorMessage, QStringLiteral("Attachment chunk has an invalid offset or size."));
+    }
+
+    const QString finalPath = QDir(m_blobDirectory).filePath(sha256);
+    if (QFileInfo::exists(finalPath)) {
+        return verifyBlob(sha256, totalSize)
+            ? accept(errorMessage)
+            : reject(errorMessage, QStringLiteral("An existing attachment blob is damaged."));
+    }
+
+    const QString temporaryPath = QDir(m_temporaryDirectory).filePath(sha256 + QStringLiteral(".part"));
+    if (incomingBlobSize(sha256) != offset) {
+        return reject(errorMessage, QStringLiteral("Attachment chunk offset does not match the saved partial file; request the current offset."));
+    }
+
+    QFile temporaryFile(temporaryPath);
+    if (!temporaryFile.open(QIODevice::WriteOnly | (offset == 0 ? QIODevice::Truncate : QIODevice::Append))) {
+        return reject(errorMessage, QStringLiteral("Cannot open the partial attachment for writing."));
+    }
+    if (!data.isEmpty() && !writeAll(temporaryFile, data)) {
+        temporaryFile.close();
+        return reject(errorMessage, QStringLiteral("Cannot save an attachment chunk."));
+    }
+    if (!temporaryFile.flush()) {
+        temporaryFile.close();
+        return reject(errorMessage, QStringLiteral("Cannot flush an attachment chunk."));
+    }
+    temporaryFile.close();
+    if (offset + data.size() < totalSize)
+        return accept(errorMessage);
+
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    QFile completedFile(temporaryPath);
+    if (!completedFile.open(QIODevice::ReadOnly))
+        return reject(errorMessage, QStringLiteral("Cannot verify the completed attachment."));
+    QByteArray detectionBytes;
+    while (!completedFile.atEnd()) {
+        const QByteArray chunk = completedFile.read(64 * 1024);
+        if (chunk.isEmpty() && completedFile.error() != QFileDevice::NoError)
+            return reject(errorMessage, QStringLiteral("Cannot read the completed attachment."));
+        if (detectionBytes.size() < 64 * 1024)
+            detectionBytes.append(chunk.left(64 * 1024 - detectionBytes.size()));
+        hash.addData(chunk);
+    }
+    completedFile.close();
+    if (QString::fromLatin1(hash.result().toHex()) != sha256) {
+        QFile::remove(temporaryPath);
+        return reject(errorMessage, QStringLiteral("Attachment SHA-256 does not match the received content; retry the transfer."));
+    }
+    const QString mimeType = QMimeDatabase().mimeTypeForData(detectionBytes).name();
+    if (!AttachmentPolicy::supportedImageMimeTypes().contains(mimeType)) {
+        QFile::remove(temporaryPath);
+        return reject(errorMessage, QStringLiteral("The received attachment is not a supported image."));
+    }
+    if (!QFile::rename(temporaryPath, finalPath))
+        return reject(errorMessage, QStringLiteral("Cannot publish the verified attachment blob."));
+    return accept(errorMessage);
+}
+
 bool AttachmentStore::verifyBlob(const QString &sha256, qint64 expectedSize) const
 {
     if (!m_open || !AttachmentPolicy::isValidSha256(sha256))

@@ -159,7 +159,7 @@ private slots:
         const Id secondId = second.id;
         const QString expectedHash = firstMetadata->sha256;
         QVERIFY2(fixture.reopen(), qPrintable(fixture.error));
-        QCOMPARE(fixture.repository->schemaVersion(), 3);
+        QCOMPARE(fixture.repository->schemaVersion(), 4);
         QCOMPARE(fixture.repository->attachments(firstId).size(), 1);
         QCOMPARE(fixture.repository->attachments(secondId).size(), 1);
         QCOMPARE(fixture.repository->attachments(firstId).front().displayName, QStringLiteral("my photo.png"));
@@ -241,6 +241,36 @@ private slots:
         QVERIFY(target.repository->attachments(entry.id).isEmpty());
         QVERIFY(target.repository->hasAttachmentBlob(metadata->sha256));
         QVERIFY(target.repository->missingBlobHashes().isEmpty());
+    }
+
+    void networkChunkRejectsHashMismatchAndAcceptsVerifiedRetry()
+    {
+        Fixture source;
+        Fixture target;
+        QVERIFY2(source.open(), qPrintable(source.error));
+        QVERIFY2(target.open(), qPrintable(target.error));
+        QVERIFY(writeBytes(source.sourcePath(), pngBytes()));
+        Entry entry = makeEntry(QStringLiteral("Проверка сетевого изображения"));
+        QVERIFY(source.repository->createEntry(entry));
+        const auto metadata = source.repository->addImageAttachment(
+            entry.id, QUrl::fromLocalFile(source.sourcePath()), &source.error);
+        QVERIFY2(metadata, qPrintable(source.error));
+        const QVector<Operation> sent = localOperations(source.repository);
+        QVERIFY2(target.repository->applyRemote(sent, &target.error), qPrintable(target.error));
+
+        QVERIFY(!target.repository->receiveAttachmentBlobChunk(
+            metadata->sha256, metadata->size, 1, QByteArray(), &target.error));
+        QCOMPARE(target.repository->incomingAttachmentBlobSize(metadata->sha256), 0);
+        QVERIFY(!target.repository->receiveAttachmentBlobChunk(
+            metadata->sha256, metadata->size, 0, QByteArray(metadata->size, 'x'), &target.error));
+        QVERIFY(target.error.contains(QStringLiteral("SHA-256")));
+        QVERIFY(!target.repository->hasAttachmentBlob(metadata->sha256));
+        QCOMPARE(target.repository->incomingAttachmentBlobSize(metadata->sha256), 0);
+
+        QVERIFY2(target.repository->receiveAttachmentBlobChunk(
+            metadata->sha256, metadata->size, 0, pngBytes(), &target.error), qPrintable(target.error));
+        QVERIFY(target.repository->hasAttachmentBlob(metadata->sha256));
+        QCOMPARE(target.repository->incomingAttachmentBlobSize(metadata->sha256), 0);
     }
 
     void rejectsWrongTypeEmptyAndOversizedFilesWithoutVisibleBlob()

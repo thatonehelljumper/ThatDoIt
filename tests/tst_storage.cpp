@@ -111,7 +111,7 @@ private slots:
             QString error;
             QVERIFY2(repository.open(&error), qPrintable(error));
             QVERIFY(repository.isOpen());
-            QCOMPARE(repository.schemaVersion(), 3);
+            QCOMPARE(repository.schemaVersion(), 4);
             QVERIFY(isValidId(repository.deviceId()));
             QVERIFY(isValidId(repository.authorId()));
             deviceId = repository.deviceId();
@@ -133,7 +133,7 @@ private slots:
             SqliteRepository repository(std::make_unique<TemporaryPaths>(directory.path()));
             QString error;
             QVERIFY2(repository.open(&error), qPrintable(error));
-            QCOMPARE(repository.schemaVersion(), 3);
+            QCOMPARE(repository.schemaVersion(), 4);
             QCOMPARE(repository.deviceId(), deviceId);
             QCOMPARE(repository.authorId(), authorId);
             const auto restored = repository.entry(entryId);

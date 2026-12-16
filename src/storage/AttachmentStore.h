@@ -2,6 +2,7 @@
 
 #include "core/AttachmentMetadata.h"
 
+#include <QByteArray>
 #include <QUrl>
 #include <optional>
 
@@ -25,6 +26,11 @@ public:
 
     [[nodiscard]] bool hasBlob(const QString &sha256) const;
     [[nodiscard]] QString blobPath(const QString &sha256) const;
+
+    [[nodiscard]] qint64 incomingBlobSize(const QString &sha256) const;
+    bool receiveBlobChunk(
+        const QString &sha256, qint64 totalSize, qint64 offset, const QByteArray &data,
+        QString *errorMessage = nullptr);
 
 private:
     [[nodiscard]] bool verifyBlob(const QString &sha256, qint64 expectedSize = -1) const;

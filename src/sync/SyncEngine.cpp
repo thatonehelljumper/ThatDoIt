@@ -4,6 +4,7 @@
 
 #include <QSet>
 #include <algorithm>
+#include <limits>
 
 namespace ThatDoIt {
 namespace {
@@ -66,33 +67,73 @@ BidirectionalMissing SyncEngine::missingFor(const SyncStateMessage &peerState) c
 
 QVector<Operation> SyncEngine::operationsFor(const SyncStateMessage &peerState, int maximumOperations) const
 {
-    QVector<Operation> result;
+    return operationsBatchFor(peerState, maximumOperations).operations;
+}
+
+OperationBatch SyncEngine::operationsBatchFor(const SyncStateMessage &peerState, int maximumOperations) const
+{
+    OperationBatch result;
     if (maximumOperations <= 0 || peerState.protocolVersion != SyncStateMessage::CurrentProtocolVersion)
         return result;
 
+    struct Candidate
+    {
+        Operation operation;
+        bool excluded = false;
+    };
+
     const OperationRanges ranges = missingRanges(
         peerState.receivedSequences, m_operationLog.receivedSequences());
-    QVector<Operation> remaining;
+    QVector<Candidate> remaining;
     for (auto device = ranges.cbegin(); device != ranges.cend(); ++device) {
-        for (const SequenceRange &range : device.value())
-            remaining += m_operationLog.operations(device.key(), range.first, range.last);
+        for (const SequenceRange &range : device.value()) {
+            const QVector<Operation> stored = m_operationLog.operations(device.key(), range.first, range.last);
+            qsizetype storedIndex = 0;
+            for (Operation::Sequence sequence = range.first; sequence <= range.last; ++sequence) {
+                Candidate candidate;
+                if (storedIndex < stored.size() && stored.at(storedIndex).sequence == sequence) {
+                    candidate.operation = stored.at(storedIndex++);
+                    candidate.excluded = !m_availableSpaces.isEmpty()
+                        && !m_availableSpaces.contains(candidate.operation.spaceId);
+                } else if (m_operationLog.isSequenceExcluded(device.key(), sequence)) {
+                    candidate.operation.deviceId = device.key();
+                    candidate.operation.sequence = sequence;
+                    candidate.excluded = true;
+                } else {
+                    continue;
+                }
+                remaining.push_back(candidate);
+                if (sequence == std::numeric_limits<Operation::Sequence>::max())
+                    break;
+            }
+        }
     }
-    std::sort(remaining.begin(), remaining.end(), [](const Operation &left, const Operation &right) {
-        return left.deviceId < right.deviceId
-            || (left.deviceId == right.deviceId && left.sequence < right.sequence);
+    std::sort(remaining.begin(), remaining.end(), [](const Candidate &left, const Candidate &right) {
+        return left.operation.deviceId < right.operation.deviceId
+            || (left.operation.deviceId == right.operation.deviceId
+                && left.operation.sequence < right.operation.sequence);
     });
 
     Operation::CausalState known = peerState.receivedSequences;
-    while (!remaining.isEmpty() && result.size() < maximumOperations) {
+    while (!remaining.isEmpty() && result.operations.size() < maximumOperations) {
         bool progressed = false;
-        for (qsizetype index = 0; index < remaining.size() && result.size() < maximumOperations;) {
-            const Operation &candidate = remaining.at(index);
-            if (!dependenciesKnown(candidate, known)) {
+        for (qsizetype index = 0; index < remaining.size() && result.operations.size() < maximumOperations;) {
+            const Candidate &candidate = remaining.at(index);
+            const Operation &operation = candidate.operation;
+            const bool dependenciesReady = operation.opId.isEmpty()
+                ? known.value(operation.deviceId, 0) + 1 == operation.sequence
+                : dependenciesKnown(operation, known);
+            if (!dependenciesReady) {
                 ++index;
                 continue;
             }
-            result.push_back(candidate);
-            known.insert(candidate.deviceId, candidate.sequence);
+            if (candidate.excluded) {
+                addMissingRange(result.excludedRanges, operation.deviceId,
+                    {operation.sequence, operation.sequence});
+            } else {
+                result.operations.push_back(operation);
+            }
+            known.insert(operation.deviceId, operation.sequence);
             remaining.removeAt(index);
             progressed = true;
         }
@@ -102,12 +143,25 @@ QVector<Operation> SyncEngine::operationsFor(const SyncStateMessage &peerState, 
     return result;
 }
 
-ApplyBatchResult SyncEngine::applyBatch(const QVector<Operation> &operations)
+ApplyBatchResult SyncEngine::applyBatch(
+    const QVector<Operation> &operations, const OperationRanges &excludedRanges)
 {
     ApplyBatchResult result;
     result.acknowledgement.deviceId = m_deviceId;
 
     Operation::CausalState known = m_operationLog.receivedSequences();
+    for (auto device = excludedRanges.cbegin(); device != excludedRanges.cend(); ++device) {
+        if (!isValidId(device.key())) {
+            result.errorMessage = QStringLiteral("Excluded ranges contain an invalid device identifier.");
+            return result;
+        }
+        for (const SequenceRange &range : device.value()) {
+            if (range.isEmpty() || range.first == 0) {
+                result.errorMessage = QStringLiteral("Excluded ranges must contain positive non-empty sequences.");
+                return result;
+            }
+        }
+    }
     QVector<Operation> accepted;
     QSet<Id> seenIds;
     for (const Operation &operation : operations) {
@@ -127,6 +181,15 @@ ApplyBatchResult SyncEngine::applyBatch(const QVector<Operation> &operations)
             ++result.duplicates;
             continue;
         }
+        for (auto device = excludedRanges.cbegin(); device != excludedRanges.cend(); ++device) {
+            const Operation::Sequence needed = device.key() == operation.deviceId
+                ? operation.sequence - 1
+                : operation.causalState.value(device.key(), 0);
+            for (const SequenceRange &range : device.value()) {
+                if (range.last <= needed && range.first <= known.value(device.key(), 0) + 1)
+                    known.insert(device.key(), range.last);
+            }
+        }
         if (!dependenciesKnown(operation, known)) {
             addDependencyGap(result, operation, known);
             continue;
@@ -139,8 +202,10 @@ ApplyBatchResult SyncEngine::applyBatch(const QVector<Operation> &operations)
         result.errorMessage = QStringLiteral("The batch is missing causal dependencies; request them and retry.");
         return result;
     }
-    if (!accepted.isEmpty() && !m_operationLog.applyRemote(accepted, &result.errorMessage))
+    if ((!accepted.isEmpty() || !excludedRanges.isEmpty())
+        && !m_operationLog.applyRemoteBatch(accepted, excludedRanges, &result.errorMessage)) {
         return result;
+    }
 
     result.accepted = accepted.size();
     result.acknowledged = true;

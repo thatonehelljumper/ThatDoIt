@@ -21,7 +21,7 @@
 namespace ThatDoIt {
 namespace {
 
-constexpr int CurrentDatabaseVersion = 3;
+constexpr int CurrentDatabaseVersion = 4;
 const auto EntryColumns = QStringLiteral(
     "id, space_id, parent_id, kind, text, description, date, time, "
     "position, completed_at, created_at, deleted_at");
@@ -532,6 +532,40 @@ bool SqliteRepository::migrate(QString *errorMessage)
         currentVersion = 3;
     }
 
+    if (currentVersion < 4) {
+        const QStringList statements = {
+            QStringLiteral(
+                "CREATE TABLE sync_devices ("
+                "device_id TEXT PRIMARY KEY, "
+                "owner_id TEXT NOT NULL, "
+                "name TEXT NOT NULL, "
+                "platform TEXT NOT NULL, "
+                "device_key BLOB NOT NULL, "
+                "revoked INTEGER NOT NULL DEFAULT 0, "
+                "last_seen_at TEXT, "
+                "last_synced_at TEXT)"),
+            QStringLiteral(
+                "CREATE TABLE sync_excluded_ranges ("
+                "device_id TEXT NOT NULL, "
+                "first_sequence INTEGER NOT NULL CHECK(first_sequence > 0), "
+                "last_sequence INTEGER NOT NULL CHECK(last_sequence >= first_sequence), "
+                "PRIMARY KEY(device_id, first_sequence, last_sequence))"),
+            QStringLiteral(
+                "CREATE INDEX sync_excluded_sequence "
+                "ON sync_excluded_ranges(device_id, first_sequence, last_sequence)"),
+        };
+        for (const QString &statement : statements) {
+            if (!executeSql(m_db, statement, errorMessage))
+                return false;
+        }
+        if (!executeSql(m_db,
+                QStringLiteral("INSERT INTO schema_migrations(version, applied_at) VALUES(4, ?)"),
+                {dateTimeToDb(utcNow())}, errorMessage)) {
+            return false;
+        }
+        currentVersion = 4;
+    }
+
     m_schemaVersion = currentVersion;
     return transaction.commit(errorMessage);
 }
@@ -885,6 +919,16 @@ bool SqliteRepository::setSpaceSyncScope(
         return reject(errorMessage, QStringLiteral("Space does not exist."));
     if (current->syncScope == syncScope)
         return accept(errorMessage);
+    {
+        QSqlQuery paired(m_db);
+        paired.setForwardOnly(true);
+        if (!paired.exec(QStringLiteral("SELECT 1 FROM sync_devices WHERE revoked = 0 LIMIT 1")))
+            return reject(errorMessage, queryError(paired, QStringLiteral("Cannot check paired devices.")));
+        if (paired.next()) {
+            return reject(errorMessage,
+                QStringLiteral("The space scope is fixed after pairing. Create a new space with the desired scope; remote copies are never removed implicitly."));
+        }
+    }
 
     Transaction transaction(m_db);
     if (!transaction.start(errorMessage))
@@ -1573,7 +1617,11 @@ QVector<QString> SqliteRepository::missingBlobHashes() const
         return result;
     QSqlQuery query(m_db);
     query.setForwardOnly(true);
-    if (!query.exec(QStringLiteral("SELECT DISTINCT sha256 FROM attachments ORDER BY sha256")))
+    if (!query.exec(QStringLiteral(
+            "SELECT DISTINCT a.sha256 FROM attachments a "
+            "JOIN entries e ON e.id = a.entry_id "
+            "JOIN spaces s ON s.id = e.space_id "
+            "WHERE s.sync_scope = 'user_devices' ORDER BY a.sha256")))
         return result;
     while (query.next()) {
         const QString sha256 = query.value(0).toString();
@@ -1581,6 +1629,168 @@ QVector<QString> SqliteRepository::missingBlobHashes() const
             result.push_back(sha256);
     }
     return result;
+}
+
+qint64 SqliteRepository::sharedAttachmentSize(const QString &sha256) const
+{
+    if (!isOpen() || !AttachmentPolicy::isValidSha256(sha256))
+        return 0;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    query.prepare(QStringLiteral(
+        "SELECT MAX(a.size) FROM attachments a "
+        "JOIN entries e ON e.id = a.entry_id "
+        "JOIN spaces s ON s.id = e.space_id "
+        "WHERE a.sha256 = ? AND s.sync_scope = 'user_devices'"));
+    query.addBindValue(sha256);
+    if (!query.exec() || !query.next() || query.value(0).isNull())
+        return 0;
+    return query.value(0).toLongLong();
+}
+
+qint64 SqliteRepository::incomingAttachmentBlobSize(const QString &sha256) const
+{
+    return m_attachmentStore ? m_attachmentStore->incomingBlobSize(sha256) : 0;
+}
+
+bool SqliteRepository::receiveAttachmentBlobChunk(
+    const QString &sha256, qint64 totalSize, qint64 offset, const QByteArray &data, QString *errorMessage)
+{
+    if (!m_attachmentStore || sharedAttachmentSize(sha256) != totalSize)
+        return reject(errorMessage, QStringLiteral("The attachment is absent from shared space metadata."));
+    return m_attachmentStore->receiveBlobChunk(sha256, totalSize, offset, data, errorMessage);
+}
+
+QList<Id> SqliteRepository::sharedSpaceIds() const
+{
+    QList<Id> result;
+    if (!isOpen())
+        return result;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    if (!query.exec(QStringLiteral("SELECT id FROM spaces WHERE sync_scope = 'user_devices' ORDER BY id")))
+        return result;
+    while (query.next())
+        result.push_back(query.value(0).toString());
+    return result;
+}
+
+QVector<Device> SqliteRepository::synchronizationDevices() const
+{
+    QVector<Device> result;
+    if (!isOpen())
+        return result;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    if (!query.exec(QStringLiteral(
+            "SELECT device_id, owner_id, name, platform, revoked, last_seen_at, last_synced_at "
+            "FROM sync_devices ORDER BY name COLLATE NOCASE, device_id"))) {
+        return result;
+    }
+    while (query.next()) {
+        Device device;
+        device.id = query.value(0).toString();
+        device.ownerId = query.value(1).toString();
+        device.name = query.value(2).toString();
+        const QString platform = query.value(3).toString();
+        device.platform = platform == QStringLiteral("windows") ? Device::Platform::Windows
+            : platform == QStringLiteral("android") ? Device::Platform::Android
+            : platform == QStringLiteral("other") ? Device::Platform::Other
+            : Device::Platform::Unknown;
+        device.revoked = query.value(4).toInt() != 0;
+        device.lastSeenAt = dateTimeFromDb(query.value(5).toString());
+        device.lastSyncedAt = dateTimeFromDb(query.value(6).toString());
+        device.hasPendingChanges = false;
+        result.push_back(device);
+    }
+    return result;
+}
+
+std::optional<Device> SqliteRepository::synchronizationDevice(const Id &deviceId) const
+{
+    const QVector<Device> devices = synchronizationDevices();
+    for (const Device &device : devices) {
+        if (device.id == deviceId)
+            return device;
+    }
+    return std::nullopt;
+}
+
+QByteArray SqliteRepository::trustedDeviceCertificate(const Id &deviceId) const
+{
+    if (!isOpen())
+        return {};
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    query.prepare(QStringLiteral("SELECT device_key FROM sync_devices WHERE device_id = ? AND revoked = 0"));
+    query.addBindValue(deviceId);
+    if (!query.exec() || !query.next())
+        return {};
+    return query.value(0).toByteArray();
+}
+
+bool SqliteRepository::trustDevice(const Device &device, const QByteArray &key, QString *errorMessage)
+{
+    if (!isOpen())
+        return reject(errorMessage, QStringLiteral("Repository is not open."));
+    if (device.id == m_deviceId || device.ownerId != m_authorId || key.isEmpty() || key.size() > 16 * 1024)
+        return reject(errorMessage, QStringLiteral("The paired device identity is invalid."));
+    if (!validate(device, errorMessage))
+        return false;
+    const QString platform = device.platform == Device::Platform::Windows ? QStringLiteral("windows")
+        : device.platform == Device::Platform::Android ? QStringLiteral("android")
+        : device.platform == Device::Platform::Other ? QStringLiteral("other")
+        : QStringLiteral("unknown");
+    return executeSql(m_db, QStringLiteral(
+            "INSERT INTO sync_devices("
+            "device_id, owner_id, name, platform, device_key, revoked, last_seen_at, last_synced_at) "
+            "VALUES(?, ?, ?, ?, ?, 0, ?, NULL) "
+            "ON CONFLICT(device_id) DO UPDATE SET "
+            "owner_id = excluded.owner_id, name = excluded.name, platform = excluded.platform, "
+            "device_key = excluded.device_key, revoked = 0, last_seen_at = excluded.last_seen_at"),
+        {device.id, device.ownerId, device.name, platform, key, dateTimeToDb(utcNow())}, errorMessage);
+}
+
+bool SqliteRepository::revokeDevice(const Id &deviceId, QString *errorMessage)
+{
+    if (!isOpen())
+        return reject(errorMessage, QStringLiteral("Repository is not open."));
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral("UPDATE sync_devices SET revoked = 1 WHERE device_id = ?"));
+    query.addBindValue(deviceId);
+    if (!query.exec())
+        return reject(errorMessage, queryError(query, QStringLiteral("Cannot revoke the device.")));
+    if (query.numRowsAffected() == 0)
+        return reject(errorMessage, QStringLiteral("The device is not paired."));
+    return accept(errorMessage);
+}
+
+bool SqliteRepository::markDeviceSynchronized(const Id &deviceId, QString *errorMessage)
+{
+    const QString now = dateTimeToDb(utcNow());
+    return executeSql(m_db, QStringLiteral(
+            "UPDATE sync_devices SET last_seen_at = ?, last_synced_at = ? "
+            "WHERE device_id = ? AND revoked = 0"),
+        {now, now, deviceId}, errorMessage);
+}
+
+bool SqliteRepository::adoptAuthorForPairing(const Id &authorId, QString *errorMessage)
+{
+    if (!isOpen() || !isValidId(authorId))
+        return reject(errorMessage, QStringLiteral("The pairing user identity is invalid."));
+    if (authorId == m_authorId)
+        return accept(errorMessage);
+    if (!receivedSequences().isEmpty()) {
+        return reject(errorMessage,
+            QStringLiteral("A new user identity can only be adopted by an empty device before its first operation."));
+    }
+    if (!executeSql(m_db, QStringLiteral("UPDATE metadata SET value = ? WHERE key = 'author_id'"),
+            {authorId}, errorMessage)) {
+        return false;
+    }
+    m_authorId = authorId;
+    m_requestedIdentity.authorId = authorId;
+    return accept(errorMessage);
 }
 
 } // namespace ThatDoIt
@@ -1696,21 +1906,34 @@ bool SqliteRepository::advanceReceivedSequence(const Id &deviceId, QString *erro
             continuous = query.value(0).toULongLong();
     }
 
-    QSqlQuery sequences(m_db);
-    sequences.setForwardOnly(true);
-    sequences.prepare(QStringLiteral("SELECT sequence FROM operations WHERE device_id = ? ORDER BY sequence"));
-    sequences.addBindValue(deviceId);
-    if (!sequences.exec())
-        return reject(errorMessage, queryError(sequences, QStringLiteral("Cannot inspect operation sequence.")));
-    Operation::Sequence expected = continuous + 1;
-    while (sequences.next()) {
-        const Operation::Sequence sequence = sequences.value(0).toULongLong();
-        if (sequence < expected)
+    while (continuous < static_cast<Operation::Sequence>(std::numeric_limits<qint64>::max())) {
+        const Operation::Sequence expected = continuous + 1;
+        QSqlQuery operation(m_db);
+        operation.setForwardOnly(true);
+        operation.prepare(QStringLiteral("SELECT 1 FROM operations WHERE device_id = ? AND sequence = ?"));
+        operation.addBindValue(deviceId);
+        operation.addBindValue(QVariant::fromValue<qulonglong>(expected));
+        if (!operation.exec())
+            return reject(errorMessage, queryError(operation, QStringLiteral("Cannot inspect operation sequence.")));
+        if (operation.next()) {
+            continuous = expected;
             continue;
-        if (sequence > expected)
+        }
+
+        QSqlQuery excluded(m_db);
+        excluded.setForwardOnly(true);
+        excluded.prepare(QStringLiteral(
+            "SELECT last_sequence FROM sync_excluded_ranges "
+            "WHERE device_id = ? AND first_sequence <= ? AND last_sequence >= ? "
+            "ORDER BY last_sequence DESC LIMIT 1"));
+        excluded.addBindValue(deviceId);
+        excluded.addBindValue(QVariant::fromValue<qulonglong>(expected));
+        excluded.addBindValue(QVariant::fromValue<qulonglong>(expected));
+        if (!excluded.exec())
+            return reject(errorMessage, queryError(excluded, QStringLiteral("Cannot inspect excluded sequences.")));
+        if (!excluded.next())
             break;
-        continuous = sequence;
-        ++expected;
+        continuous = excluded.value(0).toULongLong();
     }
     if (continuous == 0)
         return true;
@@ -1990,9 +2213,36 @@ SqliteRepository::MergeAction SqliteRepository::prepareMutation(
 
 bool SqliteRepository::applyRemote(const QVector<Operation> &remoteOperations, QString *errorMessage)
 {
+    return applyRemoteInternal(remoteOperations, {}, errorMessage);
+}
+
+bool SqliteRepository::applyRemoteBatch(
+    const QVector<Operation> &operations, const OperationRanges &excludedRanges, QString *errorMessage)
+{
+    return applyRemoteInternal(operations, excludedRanges, errorMessage);
+}
+
+bool SqliteRepository::isSequenceExcluded(const Id &deviceId, Operation::Sequence sequence) const
+{
+    if (!isOpen() || sequence == 0)
+        return false;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    query.prepare(QStringLiteral(
+        "SELECT 1 FROM sync_excluded_ranges "
+        "WHERE device_id = ? AND first_sequence <= ? AND last_sequence >= ? LIMIT 1"));
+    query.addBindValue(deviceId);
+    query.addBindValue(QVariant::fromValue<qulonglong>(sequence));
+    query.addBindValue(QVariant::fromValue<qulonglong>(sequence));
+    return query.exec() && query.next();
+}
+
+bool SqliteRepository::applyRemoteInternal(
+    const QVector<Operation> &remoteOperations, const OperationRanges &excludedRanges, QString *errorMessage)
+{
     if (!isOpen())
         return reject(errorMessage, QStringLiteral("Repository is not open."));
-    if (remoteOperations.isEmpty())
+    if (remoteOperations.isEmpty() && excludedRanges.isEmpty())
         return accept(errorMessage);
 
     Transaction transaction(m_db);
@@ -2022,6 +2272,25 @@ bool SqliteRepository::applyRemote(const QVector<Operation> &remoteOperations, Q
                 return reject(errorMessage, QStringLiteral("Device sequence already belongs to another operation."));
         }
         if (!appendJournal(operation, errorMessage) || !materializeRemote(operation, errorMessage))
+            return false;
+    }
+    for (auto device = excludedRanges.cbegin(); device != excludedRanges.cend(); ++device) {
+        if (!isValidId(device.key()))
+            return reject(errorMessage, QStringLiteral("Excluded ranges contain an invalid device identifier."));
+        for (const SequenceRange &range : device.value()) {
+            if (range.isEmpty() || range.first == 0
+                || range.last > static_cast<Operation::Sequence>(std::numeric_limits<qint64>::max())) {
+                return reject(errorMessage, QStringLiteral("Excluded ranges contain an invalid sequence."));
+            }
+            if (!executeSql(m_db, QStringLiteral(
+                    "INSERT OR IGNORE INTO sync_excluded_ranges(device_id, first_sequence, last_sequence) "
+                    "VALUES(?, ?, ?)"),
+                    {device.key(), QVariant::fromValue<qulonglong>(range.first),
+                        QVariant::fromValue<qulonglong>(range.last)}, errorMessage)) {
+                return false;
+            }
+        }
+        if (!device.value().isEmpty() && !advanceReceivedSequence(device.key(), errorMessage))
             return false;
     }
     if (!transaction.commit(errorMessage))

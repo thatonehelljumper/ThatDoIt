@@ -2,10 +2,12 @@
 
 #include "core/AttachmentMetadata.h"
 #include "core/Conflict.h"
+#include "core/Device.h"
 #include "core/IAppRepository.h"
 #include "storage/StoragePaths.h"
 #include "sync/IOperationLog.h"
 
+#include <QByteArray>
 #include <QSet>
 #include <QSqlDatabase>
 #include <QUrl>
@@ -87,9 +89,28 @@ public:
     [[nodiscard]] bool hasAttachmentBlob(const QString &sha256) const;
     [[nodiscard]] QString attachmentBlobPath(const QString &sha256) const;
     [[nodiscard]] QVector<QString> missingBlobHashes() const;
+    [[nodiscard]] qint64 sharedAttachmentSize(const QString &sha256) const;
+    [[nodiscard]] qint64 incomingAttachmentBlobSize(const QString &sha256) const;
+    bool receiveAttachmentBlobChunk(
+        const QString &sha256, qint64 totalSize, qint64 offset, const QByteArray &data,
+        QString *errorMessage = nullptr);
+
+    [[nodiscard]] QList<Id> sharedSpaceIds() const;
+    [[nodiscard]] QVector<Device> synchronizationDevices() const;
+    [[nodiscard]] std::optional<Device> synchronizationDevice(const Id &deviceId) const;
+    [[nodiscard]] QByteArray trustedDeviceCertificate(const Id &deviceId) const;
+    bool trustDevice(const Device &device, const QByteArray &key, QString *errorMessage = nullptr);
+    bool revokeDevice(const Id &deviceId, QString *errorMessage = nullptr);
+    bool markDeviceSynchronized(const Id &deviceId, QString *errorMessage = nullptr);
+    bool adoptAuthorForPairing(const Id &authorId, QString *errorMessage = nullptr);
 
     bool appendLocal(const Operation &operation, QString *errorMessage = nullptr) override;
     bool applyRemote(const QVector<Operation> &operations, QString *errorMessage = nullptr) override;
+    bool applyRemoteBatch(
+        const QVector<Operation> &operations, const OperationRanges &excludedRanges,
+        QString *errorMessage = nullptr) override;
+    [[nodiscard]] bool isSequenceExcluded(
+        const Id &deviceId, Operation::Sequence sequence) const override;
 
     [[nodiscard]] std::optional<Operation> operation(const Id &opId) const override;
     [[nodiscard]] QVector<Operation> operations(
@@ -128,6 +149,9 @@ private:
         const QJsonObject &payload,
         const QDateTime &createdAt) const;
     bool appendLocalInTransaction(Operation operation, QString *errorMessage);
+    bool applyRemoteInternal(
+        const QVector<Operation> &operations, const OperationRanges &excludedRanges,
+        QString *errorMessage);
     bool appendJournal(const Operation &operation, QString *errorMessage);
     bool advanceReceivedSequence(const Id &deviceId, QString *errorMessage);
     enum class MergeAction { Apply, Skip, Failed };

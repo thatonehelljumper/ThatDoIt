@@ -44,6 +44,17 @@ target_link_libraries(thatdoit_sync_tests PRIVATE
 
 add_test(NAME sync.core COMMAND thatdoit_sync_tests)
 
+add_executable(thatdoit_lan_sync_tests
+    tst_lan_sync.cpp
+)
+
+target_link_libraries(thatdoit_lan_sync_tests PRIVATE
+    ThatDoIt::LanSync
+    Qt6::Test
+)
+
+add_test(NAME sync.lan COMMAND thatdoit_lan_sync_tests)
+
 add_executable(thatdoit_ui_tests
     tst_ui_repository.cpp
 )
@@ -57,7 +68,7 @@ add_test(NAME ui.mock_repository COMMAND thatdoit_ui_tests)
 
 include("${Qt6Sql_DIR}/Qt6QSQLiteDriverPluginConfig.cmake" OPTIONAL)
 if(TARGET Qt6::QSQLiteDriverPlugin)
-    set_property(TEST storage.domain storage.attachments sync.core ui.mock_repository APPEND PROPERTY ENVIRONMENT
+    set_property(TEST storage.domain storage.attachments sync.core sync.lan ui.mock_repository APPEND PROPERTY ENVIRONMENT
         "QT_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::QSQLiteDriverPlugin>/.."
     )
 endif()

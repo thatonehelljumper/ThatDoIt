@@ -1,0 +1,395 @@
+#include "core/AttachmentPolicy.h"
+#include "storage/SqliteRepository.h"
+#include "sync/lan/LanSyncNode.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QUdpSocket>
+#include <QtTest>
+#include <memory>
+
+using namespace ThatDoIt;
+
+namespace {
+
+const Id FirstId = QStringLiteral("00000000-0000-4000-8000-000000000101");
+const Id SecondId = QStringLiteral("00000000-0000-4000-8000-000000000102");
+const Id ThirdId = QStringLiteral("00000000-0000-4000-8000-000000000103");
+const Id OwnerId = QStringLiteral("00000000-0000-4000-8000-0000000001f1");
+
+class TemporaryPaths final : public IStoragePaths
+{
+public:
+    explicit TemporaryPaths(QString path)
+        : m_path(std::move(path))
+    {
+    }
+
+    [[nodiscard]] QString dataDirectory() const override { return m_path; }
+
+private:
+    QString m_path;
+};
+
+struct Node
+{
+    explicit Node(const Id &id)
+        : deviceId(id)
+    {
+        openRepository();
+    }
+
+    void openRepository()
+    {
+        repository = std::make_unique<SqliteRepository>(
+            std::make_unique<TemporaryPaths>(directory.path()), StorageIdentity{deviceId, OwnerId});
+    }
+
+    bool open()
+    {
+        return directory.isValid() && repository->open(&error);
+    }
+
+    bool start(bool discovery = false, quint16 discoveryPort = 0, int chunkBytes = 48 * 1024)
+    {
+        network = std::make_unique<LanSyncNode>(*repository);
+        LanSyncConfig config;
+        config.discoveryEnabled = discovery;
+        config.discoveryPort = discoveryPort;
+        config.blobChunkBytes = chunkBytes;
+        return network->start(config, &error);
+    }
+
+    void restart()
+    {
+        network->stop();
+        network.reset();
+        repository.reset();
+        openRepository();
+        if (!open())
+            return;
+        start(false, 0, 64);
+    }
+
+    [[nodiscard]] DiscoveredPeer peer() const
+    {
+        DiscoveredPeer peer;
+        peer.deviceId = deviceId;
+        peer.address = QHostAddress::LocalHost;
+        peer.port = network->listeningPort();
+        peer.keyFingerprint = network->keyFingerprint();
+        return peer;
+    }
+
+    [[nodiscard]] QString dataPath(const QString &name) const
+    {
+        return QDir(directory.path()).filePath(name);
+    }
+
+    QTemporaryDir directory;
+    Id deviceId;
+    std::unique_ptr<SqliteRepository> repository;
+    std::unique_ptr<LanSyncNode> network;
+    QString error;
+};
+
+Entry makeEntry(const QString &text, const Id &spaceId = SqliteRepository::builtInDiaryId())
+{
+    Entry entry;
+    entry.id = createId();
+    entry.spaceId = spaceId;
+    entry.kind = Entry::Kind::Point;
+    entry.text = text;
+    entry.date = QDate(2026, 12, 16);
+    entry.createdAt = QDateTime(QDate(2026, 12, 16), QTime(12, 0), Qt::UTC);
+    return entry;
+}
+
+void pair(Node &trusted, Node &joining)
+{
+    const QString code = trusted.network->beginPairing(&trusted.error);
+    QVERIFY2(code.size() == 8, qPrintable(trusted.error));
+    QVERIFY2(joining.network->requestPairing(trusted.peer(), code, &joining.error), qPrintable(joining.error));
+    QTRY_VERIFY_WITH_TIMEOUT(trusted.network->pendingPairingRequests().size() == 1, 15000);
+    const PairingRequest request = trusted.network->pendingPairingRequests().front();
+    QCOMPARE(request.deviceId, joining.deviceId);
+    QCOMPARE(request.authorId, joining.repository->authorId());
+    QVERIFY2(trusted.network->confirmPairing(joining.deviceId, true, &trusted.error), qPrintable(trusted.error));
+    QTRY_VERIFY_WITH_TIMEOUT(!joining.repository->trustedDeviceCertificate(trusted.deviceId).isEmpty(), 15000);
+    QVERIFY(!trusted.repository->trustedDeviceCertificate(joining.deviceId).isEmpty());
+}
+
+void synchronize(Node &first, Node &second)
+{
+    QSignalSpy firstFinished(first.network.get(), &LanSyncNode::synchronizationFinished);
+    QSignalSpy secondFinished(second.network.get(), &LanSyncNode::synchronizationFinished);
+    QVERIFY2(first.network->synchronizeWith(second.peer(), &first.error), qPrintable(first.error));
+    QTRY_VERIFY_WITH_TIMEOUT(!firstFinished.isEmpty(), 20000);
+    QTRY_VERIFY_WITH_TIMEOUT(!secondFinished.isEmpty(), 20000);
+    QCOMPARE(firstFinished.front().at(0).toString(), second.deviceId);
+    QCOMPARE(secondFinished.front().at(0).toString(), first.deviceId);
+    QVERIFY2(firstFinished.front().at(1).toString().isEmpty(),
+        qPrintable(firstFinished.front().at(1).toString()));
+    QVERIFY2(secondFinished.front().at(1).toString().isEmpty(),
+        qPrintable(secondFinished.front().at(1).toString()));
+}
+
+QByteArray imageBytes(int payloadBytes = 128 * 1024)
+{
+    return QByteArray::fromHex("89504e470d0a1a0a") + QByteArray(payloadBytes, 'x');
+}
+
+bool writeBytes(const QString &path, const QByteArray &bytes)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return false;
+    return file.write(bytes) == bytes.size() && file.flush();
+}
+
+} // namespace
+
+class LanSyncTest : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void discoveryDoesNotGrantAccessAndWrongPairingCodeFails()
+    {
+        Node first(FirstId);
+        Node second(SecondId);
+        QVERIFY(first.open());
+        QVERIFY(second.open());
+        QUdpSocket reservation;
+        QVERIFY(reservation.bind(QHostAddress::LocalHost, 0));
+        const quint16 discoveryPort = reservation.localPort();
+        reservation.close();
+        QVERIFY2(first.start(true, discoveryPort), qPrintable(first.error));
+        QVERIFY2(second.start(true, discoveryPort), qPrintable(second.error));
+        first.network->announceNow();
+        second.network->announceNow();
+        QTRY_VERIFY_WITH_TIMEOUT(!first.network->discoveredPeers().isEmpty(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!second.network->discoveredPeers().isEmpty(), 10000);
+        const DiscoveredPeer discovered = first.network->discoveredPeers().front();
+        QCOMPARE(discovered.deviceId, second.deviceId);
+        QCOMPARE(discovered.keyFingerprint, second.network->keyFingerprint());
+
+        QString code = second.network->beginPairing();
+        if (code == QStringLiteral("00000000"))
+            code = QStringLiteral("00000001");
+        QSignalSpy failed(second.network.get(), &LanSyncNode::pairingFinished);
+        QVERIFY(first.network->requestPairing(discovered, QStringLiteral("00000000"), &first.error));
+        QTRY_VERIFY_WITH_TIMEOUT(!failed.isEmpty(), 15000);
+        QVERIFY(!failed.front().at(1).toString().isEmpty());
+        QVERIFY(second.repository->synchronizationDevices().isEmpty());
+        QVERIFY(second.network->pendingPairingRequests().isEmpty());
+
+        const Entry privateEntry = makeEntry(QStringLiteral("Not for an unpaired node"));
+        QVERIFY(second.repository->createEntry(privateEntry));
+        QVERIFY(!first.network->synchronizeWith(second.peer(), &first.error));
+        QVERIFY(!first.repository->entry(privateEntry.id));
+    }
+
+    void pairedNodesExchangeChangesInBothDirections()
+    {
+        Node first(FirstId);
+        Node second(SecondId);
+        QVERIFY(first.open());
+        QVERIFY(second.open());
+        QVERIFY2(first.start(), qPrintable(first.error));
+        QVERIFY2(second.start(), qPrintable(second.error));
+        QVERIFY(second.repository->adoptAuthorForPairing(createId(), &second.error));
+        QVERIFY(second.repository->authorId() != first.repository->authorId());
+        pair(first, second);
+        QCOMPARE(second.repository->authorId(), first.repository->authorId());
+
+        Entry firstEntry = makeEntry(QStringLiteral("Created on first"));
+        Entry secondEntry = makeEntry(QStringLiteral("Created on second"));
+        QVERIFY(first.repository->createEntry(firstEntry));
+        QVERIFY(second.repository->createEntry(secondEntry));
+        synchronize(first, second);
+        QVERIFY(first.repository->entry(secondEntry.id));
+        QVERIFY(second.repository->entry(firstEntry.id));
+        QCOMPARE(first.repository->receivedSequences().value(first.deviceId), Operation::Sequence(1));
+        QCOMPARE(first.repository->receivedSequences().value(second.deviceId), Operation::Sequence(1));
+
+        synchronize(first, second);
+        QCOMPARE(first.repository->operations(second.deviceId, 1, 10).size(), 1);
+    }
+
+    void thirdNodeReceivesHistoryThroughPairedIntermediary()
+    {
+        Node laptop(FirstId);
+        Node phone(SecondId);
+        Node pc(ThirdId);
+        for (Node *node : {&laptop, &phone, &pc})
+            QVERIFY(node->open());
+        for (Node *node : {&laptop, &phone, &pc})
+            QVERIFY2(node->start(), qPrintable(node->error));
+        pair(laptop, phone);
+        pair(phone, pc);
+
+        Entry entry = makeEntry(QStringLiteral("Laptop history through phone"));
+        QVERIFY(laptop.repository->createEntry(entry));
+        synchronize(laptop, phone);
+        synchronize(phone, pc);
+        QVERIFY(pc.repository->entry(entry.id));
+        QCOMPARE(pc.repository->operations(laptop.deviceId, 1, 1).size(), 1);
+        QVERIFY(!pc.repository->synchronizationDevice(laptop.deviceId));
+
+        Entry pcEntry = makeEntry(QStringLiteral("PC offline change"));
+        QVERIFY(pc.repository->createEntry(pcEntry));
+        synchronize(pc, phone);
+        synchronize(phone, laptop);
+        QVERIFY(laptop.repository->entry(pcEntry.id));
+    }
+
+    void revokedDeviceCannotStartAnotherTlsSession()
+    {
+        Node first(FirstId);
+        Node second(SecondId);
+        QVERIFY(first.open());
+        QVERIFY(second.open());
+        QVERIFY2(first.start(), qPrintable(first.error));
+        QVERIFY2(second.start(), qPrintable(second.error));
+        pair(first, second);
+
+        Entry beforeRevoke = makeEntry(QStringLiteral("Before revoke"));
+        QVERIFY(first.repository->createEntry(beforeRevoke));
+        synchronize(first, second);
+        QVERIFY(second.repository->entry(beforeRevoke.id));
+
+        Entry afterRevoke = makeEntry(QStringLiteral("After revoke"));
+        QVERIFY(first.repository->createEntry(afterRevoke));
+        QVERIFY2(first.network->revokeDevice(second.deviceId, &first.error), qPrintable(first.error));
+        QSignalSpy failed(second.network.get(), &LanSyncNode::synchronizationFinished);
+        QVERIFY2(second.network->synchronizeWith(first.peer(), &second.error), qPrintable(second.error));
+        QTRY_VERIFY_WITH_TIMEOUT(!failed.isEmpty(), 15000);
+        QVERIFY(!failed.front().at(1).toString().isEmpty());
+        QVERIFY(!second.repository->entry(afterRevoke.id));
+        QVERIFY(first.repository->synchronizationDevice(second.deviceId)->revoked);
+    }
+
+    void localOnlyHistoryIsExcludedWithoutBreakingSharedSequences()
+    {
+        Node first(FirstId);
+        Node second(SecondId);
+        Node third(ThirdId);
+        for (Node *node : {&first, &second, &third})
+            QVERIFY(node->open());
+        for (Node *node : {&first, &second, &third})
+            QVERIFY2(node->start(), qPrintable(node->error));
+
+        Space local;
+        local.id = createId();
+        local.name = QStringLiteral("Private space");
+        local.kind = Space::Kind::Category;
+        local.syncScope = Space::SyncScope::LocalOnly;
+        local.createdAt = QDateTime::currentDateTimeUtc();
+        QVERIFY(first.repository->createSpace(local));
+        Entry privateEntry = makeEntry(QStringLiteral("Private text"), local.id);
+        Entry sharedEntry = makeEntry(QStringLiteral("Shared after private sequence"));
+        QVERIFY(first.repository->createEntry(privateEntry));
+        QVERIFY(first.repository->createEntry(sharedEntry));
+        QCOMPARE(first.repository->lastSequence(first.deviceId), Operation::Sequence(3));
+
+        pair(first, second);
+        pair(second, third);
+        synchronize(first, second);
+        QVERIFY(second.repository->entry(sharedEntry.id));
+        QVERIFY(!second.repository->entry(privateEntry.id));
+        QVERIFY(!second.repository->space(local.id));
+        QVERIFY(second.repository->search(QStringLiteral("Private text")).isEmpty());
+        QCOMPARE(second.repository->receivedSequences().value(first.deviceId), Operation::Sequence(3));
+        QCOMPARE(second.repository->operations(first.deviceId, 1, 3).size(), 1);
+
+        synchronize(second, third);
+        QVERIFY(third.repository->entry(sharedEntry.id));
+        QVERIFY(!third.repository->entry(privateEntry.id));
+        QCOMPARE(third.repository->receivedSequences().value(first.deviceId), Operation::Sequence(3));
+        QCOMPARE(third.repository->operations(first.deviceId, 1, 3).size(), 1);
+
+        QVERIFY(!first.repository->setSpaceSyncScope(
+            SqliteRepository::builtInDiaryId(), Space::SyncScope::LocalOnly, &first.error));
+        QVERIFY(first.error.contains(QStringLiteral("remote copies")));
+    }
+
+    void blobTransferResumesFromPartialFileAfterDisconnect()
+    {
+        Node first(FirstId);
+        Node second(SecondId);
+        QVERIFY(first.open());
+        QVERIFY(second.open());
+        QVERIFY2(first.start(false, 0, 64), qPrintable(first.error));
+        QVERIFY2(second.start(false, 0, 64), qPrintable(second.error));
+        pair(first, second);
+
+        const QByteArray bytes = imageBytes();
+        QVERIFY(writeBytes(first.dataPath(QStringLiteral("network.png")), bytes));
+        Entry entry = makeEntry(QStringLiteral("Task with image"));
+        QVERIFY(first.repository->createEntry(entry));
+        const auto metadata = first.repository->addImageAttachment(
+            entry.id, QUrl::fromLocalFile(first.dataPath(QStringLiteral("network.png"))), &first.error);
+        QVERIFY2(metadata, qPrintable(first.error));
+
+        QSignalSpy firstInterrupted(first.network.get(), &LanSyncNode::synchronizationFinished);
+        bool stopped = false;
+        connect(second.network.get(), &LanSyncNode::blobTransferProgress, second.network.get(),
+            [&second, &stopped](const QString &, qint64 received, qint64 total) {
+                if (!stopped && received < total) {
+                    stopped = true;
+                    QMetaObject::invokeMethod(second.network.get(), &LanSyncNode::stop, Qt::QueuedConnection);
+                }
+            });
+        QVERIFY(first.network->synchronizeWith(second.peer(), &first.error));
+        QTRY_VERIFY_WITH_TIMEOUT(stopped, 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(!firstInterrupted.isEmpty(), 15000);
+        QVERIFY(!firstInterrupted.front().at(1).toString().isEmpty());
+        const QString partialPath = second.dataPath(QStringLiteral("blob-tmp/") + metadata->sha256 + QStringLiteral(".part"));
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(partialPath), 5000);
+        QVERIFY(QFileInfo(partialPath).size() >= 64);
+        QVERIFY(QFileInfo(partialPath).size() < bytes.size());
+        QVERIFY(!second.repository->hasAttachmentBlob(metadata->sha256));
+
+        second.start(false, 0, 64);
+        synchronize(first, second);
+        QVERIFY(second.repository->hasAttachmentBlob(metadata->sha256));
+        QVERIFY(!QFileInfo::exists(partialPath));
+        QFile received(second.repository->attachmentBlobPath(metadata->sha256));
+        QVERIFY(received.open(QIODevice::ReadOnly));
+        QCOMPARE(received.readAll(), bytes);
+        QCOMPARE(second.repository->operations(first.deviceId, 1, 10).size(), 2);
+    }
+
+    void identityAndTrustSurviveRepositoryAndNetworkRestart()
+    {
+        Node first(FirstId);
+        Node second(SecondId);
+        QVERIFY(first.open());
+        QVERIFY(second.open());
+        QVERIFY2(first.start(), qPrintable(first.error));
+        QVERIFY2(second.start(), qPrintable(second.error));
+        pair(first, second);
+        const QString fingerprint = first.network->keyFingerprint();
+        const QByteArray secondKey = first.repository->trustedDeviceCertificate(second.deviceId);
+
+        first.restart();
+        QVERIFY2(first.repository->isOpen(), qPrintable(first.error));
+        QVERIFY(first.network->isRunning());
+        QCOMPARE(first.repository->deviceId(), FirstId);
+        QCOMPARE(first.network->keyFingerprint(), fingerprint);
+        QCOMPARE(first.repository->trustedDeviceCertificate(second.deviceId), secondKey);
+
+        Entry entry = makeEntry(QStringLiteral("After restart"));
+        QVERIFY(first.repository->createEntry(entry));
+        synchronize(first, second);
+        QVERIFY(second.repository->entry(entry.id));
+    }
+};
+
+QTEST_GUILESS_MAIN(LanSyncTest)
+
+#include "tst_lan_sync.moc"

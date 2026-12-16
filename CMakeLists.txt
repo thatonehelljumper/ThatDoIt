@@ -16,6 +16,7 @@ add_subdirectory(src/core)
 add_subdirectory(src/sync)
 add_subdirectory(src/storage)
 add_subdirectory(src/platform)
+add_subdirectory(src/sync/lan)
 add_subdirectory(src/ui)
 
 qt_add_executable(ThatDoIt
@@ -59,6 +60,7 @@ target_compile_definitions(ThatDoIt PRIVATE
 target_link_libraries(ThatDoIt PRIVATE
     ThatDoIt::Core
     ThatDoIt::Storage
+    ThatDoIt::LanSync
     ThatDoIt::UI
     Qt6::Quick
     Qt6::QuickControls2
