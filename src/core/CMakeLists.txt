@@ -1,5 +1,6 @@
 add_library(thatdoit_core STATIC
     AttachmentMetadata.h
+    AttachmentPolicy.h
     Conflict.h
     DaySummary.h
     Device.h
@@ -9,6 +10,7 @@ add_library(thatdoit_core STATIC
     Operation.h
     Space.h
     Validation.h
+    AttachmentPolicy.cpp
     IAppRepository.cpp
     Id.cpp
     Validation.cpp

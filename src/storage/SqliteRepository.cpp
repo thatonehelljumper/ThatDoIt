@@ -1,8 +1,12 @@
 #include "storage/SqliteRepository.h"
 
+#include "core/AttachmentPolicy.h"
 #include "core/Validation.h"
+#include "storage/AttachmentStore.h"
+#include "sync/SyncProtocol.h"
 
 #include <QDir>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSet>
@@ -17,7 +21,7 @@
 namespace ThatDoIt {
 namespace {
 
-constexpr int CurrentDatabaseVersion = 1;
+constexpr int CurrentDatabaseVersion = 3;
 const auto EntryColumns = QStringLiteral(
     "id, space_id, parent_id, kind, text, description, date, time, "
     "position, completed_at, created_at, deleted_at");
@@ -356,6 +360,11 @@ bool SqliteRepository::open(QString *errorMessage)
         const QString error = errorMessage ? *errorMessage : QStringLiteral("Cannot initialize SQLite database.");
         return failOpen(errorMessage, error);
     }
+    m_attachmentStore = std::make_unique<AttachmentStore>(directory);
+    if (!m_attachmentStore->open(errorMessage)) {
+        const QString error = errorMessage ? *errorMessage : QStringLiteral("Cannot initialize attachment storage.");
+        return failOpen(errorMessage, error);
+    }
 
     m_open = true;
     return accept(errorMessage);
@@ -474,6 +483,53 @@ bool SqliteRepository::migrate(QString *errorMessage)
             return false;
         }
         currentVersion = 1;
+    }
+
+    if (currentVersion < 2) {
+        const QStringList statements = {
+            QStringLiteral(
+                "CREATE TABLE attachments ("
+                "entry_id TEXT NOT NULL REFERENCES entries(id), "
+                "sha256 TEXT NOT NULL, "
+                "size INTEGER NOT NULL CHECK(size > 0), "
+                "mime_type TEXT NOT NULL, "
+                "display_name TEXT NOT NULL, "
+                "created_at TEXT NOT NULL, "
+                "PRIMARY KEY(entry_id, sha256))"),
+            QStringLiteral("CREATE INDEX attachments_hash ON attachments(sha256)"),
+        };
+        for (const QString &statement : statements) {
+            if (!executeSql(m_db, statement, errorMessage))
+                return false;
+        }
+        if (!executeSql(m_db,
+                QStringLiteral("INSERT INTO schema_migrations(version, applied_at) VALUES(2, ?)"),
+                {dateTimeToDb(utcNow())}, errorMessage)) {
+            return false;
+        }
+        currentVersion = 2;
+    }
+
+    if (currentVersion < 3) {
+        if (!executeSql(m_db, QStringLiteral(
+                "CREATE TABLE sync_conflicts ("
+                "id TEXT PRIMARY KEY, "
+                "space_id TEXT NOT NULL, "
+                "entity_id TEXT NOT NULL, "
+                "field TEXT NOT NULL, "
+                "operation_ids TEXT NOT NULL, "
+                "created_at TEXT NOT NULL, "
+                "resolution_operation_id TEXT)"), errorMessage)) {
+            return false;
+        }
+        if (!executeSql(m_db, QStringLiteral(
+                "CREATE INDEX sync_conflicts_entity ON sync_conflicts(entity_id, field)"), errorMessage)
+            || !executeSql(m_db,
+                QStringLiteral("INSERT INTO schema_migrations(version, applied_at) VALUES(3, ?)"),
+                {dateTimeToDb(utcNow())}, errorMessage)) {
+            return false;
+        }
+        currentVersion = 3;
     }
 
     m_schemaVersion = currentVersion;
@@ -864,6 +920,47 @@ QJsonObject entryPayload(const Entry &entry)
         {QStringLiteral("completed_at"), entry.completedAt.isNull() ? QJsonValue(QJsonValue::Null) : QJsonValue(dateTimeToDb(entry.completedAt))},
         {QStringLiteral("created_at"), dateTimeToDb(entry.createdAt)},
     };
+}
+
+QJsonObject attachmentPayload(const AttachmentMetadata &metadata)
+{
+    return QJsonObject{
+        {QStringLiteral("sha256"), metadata.sha256},
+        {QStringLiteral("size"), static_cast<double>(metadata.size)},
+        {QStringLiteral("mime_type"), metadata.mimeType},
+        {QStringLiteral("display_name"), metadata.displayName},
+    };
+}
+
+std::optional<AttachmentMetadata> attachmentFromPayload(const Operation &operation, QString *errorMessage)
+{
+    const QJsonObject &payload = operation.payload;
+    const QStringList required = {
+        QStringLiteral("sha256"), QStringLiteral("size"),
+        QStringLiteral("mime_type"), QStringLiteral("display_name"),
+    };
+    for (const QString &field : required) {
+        if (!payload.contains(field)) {
+            reject(errorMessage, QStringLiteral("entry.attachment_add payload misses %1.").arg(field));
+            return std::nullopt;
+        }
+    }
+    const QJsonValue sizeValue = payload.value(QStringLiteral("size"));
+    if (!sizeValue.isDouble() || sizeValue.toDouble() <= 0
+        || sizeValue.toDouble() > AttachmentPolicy::MaximumImageBytes
+        || sizeValue.toDouble() != std::floor(sizeValue.toDouble())) {
+        reject(errorMessage, QStringLiteral("Attachment size must be an integer within the 20 MiB limit."));
+        return std::nullopt;
+    }
+
+    AttachmentMetadata metadata;
+    metadata.sha256 = payload.value(QStringLiteral("sha256")).toString();
+    metadata.size = static_cast<qint64>(sizeValue.toDouble());
+    metadata.mimeType = payload.value(QStringLiteral("mime_type")).toString();
+    metadata.displayName = payload.value(QStringLiteral("display_name")).toString();
+    if (!validate(metadata, errorMessage))
+        return std::nullopt;
+    return metadata;
 }
 
 std::optional<Entry> entryFromPayload(const Operation &operation, QString *errorMessage)
@@ -1337,6 +1434,155 @@ bool SqliteRepository::restoreEntry(const Id &entryId, QString *errorMessage)
     return accept(errorMessage);
 }
 
+std::optional<AttachmentMetadata> SqliteRepository::attachmentRecord(
+    const Id &entryId, const QString &sha256) const
+{
+    if (!isOpen())
+        return std::nullopt;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    query.prepare(QStringLiteral(
+        "SELECT sha256, size, mime_type, display_name FROM attachments WHERE entry_id = ? AND sha256 = ?"));
+    query.addBindValue(entryId);
+    query.addBindValue(sha256);
+    if (!query.exec() || !query.next())
+        return std::nullopt;
+    AttachmentMetadata metadata;
+    metadata.sha256 = query.value(0).toString();
+    metadata.size = query.value(1).toLongLong();
+    metadata.mimeType = query.value(2).toString();
+    metadata.displayName = query.value(3).toString();
+    return metadata;
+}
+
+QVector<AttachmentMetadata> SqliteRepository::attachments(const Id &entryId) const
+{
+    QVector<AttachmentMetadata> result;
+    if (!isOpen() || !entryRecord(entryId, false))
+        return result;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    query.prepare(QStringLiteral(
+        "SELECT sha256, size, mime_type, display_name FROM attachments "
+        "WHERE entry_id = ? ORDER BY created_at, sha256"));
+    query.addBindValue(entryId);
+    if (!query.exec())
+        return result;
+    while (query.next()) {
+        AttachmentMetadata metadata;
+        metadata.sha256 = query.value(0).toString();
+        metadata.size = query.value(1).toLongLong();
+        metadata.mimeType = query.value(2).toString();
+        metadata.displayName = query.value(3).toString();
+        result.push_back(metadata);
+    }
+    return result;
+}
+
+bool SqliteRepository::insertAttachmentRecord(
+    const Id &entryId,
+    const AttachmentMetadata &metadata,
+    const QDateTime &createdAt,
+    QString *errorMessage)
+{
+    return executeSql(m_db,
+        QStringLiteral(
+            "INSERT INTO attachments(entry_id, sha256, size, mime_type, display_name, created_at) "
+            "VALUES(?, ?, ?, ?, ?, ?)"),
+        {entryId, metadata.sha256, metadata.size, metadata.mimeType, metadata.displayName, dateTimeToDb(createdAt)},
+        errorMessage);
+}
+
+std::optional<AttachmentMetadata> SqliteRepository::addImageAttachment(
+    const Id &entryId, const QUrl &source, QString *errorMessage)
+{
+    if (!isOpen() || !m_attachmentStore)
+        return reject(errorMessage, QStringLiteral("Repository is not open.")), std::nullopt;
+    const auto current = entryRecord(entryId, false);
+    if (!current)
+        return reject(errorMessage, QStringLiteral("Entry does not exist or is deleted.")), std::nullopt;
+
+    // Import precedes the SQLite transaction, so a committed link never points
+    // to a partially copied local file. A later rollback may leave an unreferenced
+    // verified blob; automatic garbage collection is deliberately out of scope.
+    const auto imported = m_attachmentStore->importImage(source, errorMessage);
+    if (!imported)
+        return std::nullopt;
+    if (const auto existing = attachmentRecord(entryId, imported->sha256)) {
+        accept(errorMessage);
+        return existing;
+    }
+
+    const QDateTime now = utcNow();
+    Transaction transaction(m_db);
+    if (!transaction.start(errorMessage))
+        return std::nullopt;
+    if (!insertAttachmentRecord(entryId, *imported, now, errorMessage)
+        || !appendLocalInTransaction(makeLocalOperation(current->spaceId, entryId,
+               QStringLiteral("entry.attachment_add"), attachmentPayload(*imported), now), errorMessage)
+        || !transaction.commit(errorMessage)) {
+        return std::nullopt;
+    }
+    emit attachmentsChanged(entryId);
+    accept(errorMessage);
+    return imported;
+}
+
+bool SqliteRepository::removeAttachment(const Id &entryId, const QString &sha256, QString *errorMessage)
+{
+    if (!isOpen())
+        return reject(errorMessage, QStringLiteral("Repository is not open."));
+    if (!AttachmentPolicy::isValidSha256(sha256))
+        return reject(errorMessage, QStringLiteral("Attachment SHA-256 must be 64 lowercase hexadecimal characters."));
+    const auto current = entryRecord(entryId, false);
+    if (!current)
+        return reject(errorMessage, QStringLiteral("Entry does not exist or is deleted."));
+    if (!attachmentRecord(entryId, sha256))
+        return accept(errorMessage);
+
+    Transaction transaction(m_db);
+    if (!transaction.start(errorMessage))
+        return false;
+    if (!executeSql(m_db, QStringLiteral("DELETE FROM attachments WHERE entry_id = ? AND sha256 = ?"),
+            {entryId, sha256}, errorMessage)
+        || !appendLocalInTransaction(makeLocalOperation(current->spaceId, entryId,
+               QStringLiteral("entry.attachment_remove"), QJsonObject{{QStringLiteral("sha256"), sha256}}, utcNow()),
+            errorMessage)
+        || !transaction.commit(errorMessage)) {
+        return false;
+    }
+    // The blob remains available for other links and for explicit future cleanup.
+    emit attachmentsChanged(entryId);
+    return accept(errorMessage);
+}
+
+bool SqliteRepository::hasAttachmentBlob(const QString &sha256) const
+{
+    return m_attachmentStore && m_attachmentStore->hasBlob(sha256);
+}
+
+QString SqliteRepository::attachmentBlobPath(const QString &sha256) const
+{
+    return m_attachmentStore ? m_attachmentStore->blobPath(sha256) : QString();
+}
+
+QVector<QString> SqliteRepository::missingBlobHashes() const
+{
+    QVector<QString> result;
+    if (!isOpen() || !m_attachmentStore)
+        return result;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    if (!query.exec(QStringLiteral("SELECT DISTINCT sha256 FROM attachments ORDER BY sha256")))
+        return result;
+    while (query.next()) {
+        const QString sha256 = query.value(0).toString();
+        if (!m_attachmentStore->hasBlob(sha256))
+            result.push_back(sha256);
+    }
+    return result;
+}
+
 } // namespace ThatDoIt
 
 namespace ThatDoIt {
@@ -1539,6 +1785,209 @@ Operation::CausalState SqliteRepository::receivedSequences() const
     return result;
 }
 
+QVector<Conflict> SqliteRepository::conflicts(bool includeResolved) const
+{
+    QVector<Conflict> result;
+    if (!isOpen())
+        return result;
+    QString statement = QStringLiteral(
+        "SELECT id, space_id, entity_id, field, operation_ids, created_at, resolution_operation_id "
+        "FROM sync_conflicts");
+    if (!includeResolved)
+        statement += QStringLiteral(" WHERE resolution_operation_id IS NULL");
+    statement += QStringLiteral(" ORDER BY resolution_operation_id IS NOT NULL, created_at, id");
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    if (!query.exec(statement))
+        return result;
+    while (query.next()) {
+        const auto current = conflictRecord(query.value(0).toString());
+        if (current)
+            result.push_back(*current);
+    }
+    return result;
+}
+
+std::optional<Conflict> SqliteRepository::conflict(const Id &conflictId) const
+{
+    return conflictRecord(conflictId);
+}
+
+std::optional<Conflict> SqliteRepository::conflictRecord(const Id &conflictId) const
+{
+    if (!isOpen())
+        return std::nullopt;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    query.prepare(QStringLiteral(
+        "SELECT id, space_id, entity_id, field, operation_ids, created_at, resolution_operation_id "
+        "FROM sync_conflicts WHERE id = ?"));
+    query.addBindValue(conflictId);
+    if (!query.exec() || !query.next())
+        return std::nullopt;
+
+    Conflict result;
+    result.id = query.value(0).toString();
+    result.spaceId = query.value(1).toString();
+    result.entityId = query.value(2).toString();
+    result.field = query.value(3).toString();
+    const QJsonDocument operationIds = QJsonDocument::fromJson(query.value(4).toString().toUtf8());
+    if (!operationIds.isArray())
+        return std::nullopt;
+    for (const QJsonValue &id : operationIds.array())
+        result.operationIds.push_back(id.toString());
+    result.createdAt = dateTimeFromDb(query.value(5).toString());
+    result.resolutionOperationId = query.value(6).isNull() ? QString() : query.value(6).toString();
+    return result;
+}
+
+bool SqliteRepository::storeConflict(const Conflict &conflict, QString *errorMessage)
+{
+    if (!validate(conflict, errorMessage))
+        return false;
+    QJsonArray operationIds;
+    QStringList sortedIds = conflict.operationIds;
+    sortedIds.sort(Qt::CaseSensitive);
+    for (const QString &id : sortedIds)
+        operationIds.append(id);
+    Conflict stored = conflict;
+    stored.operationIds = sortedIds;
+    const QString jsonIds = QString::fromUtf8(QJsonDocument(operationIds).toJson(QJsonDocument::Compact));
+    if (!executeSql(m_db, QStringLiteral(
+            "INSERT OR IGNORE INTO sync_conflicts("
+            "id, space_id, entity_id, field, operation_ids, created_at, resolution_operation_id) "
+            "VALUES(?, ?, ?, ?, ?, ?, NULL)"),
+            {stored.id, stored.spaceId, stored.entityId, stored.field, jsonIds, dateTimeToDb(stored.createdAt)},
+            errorMessage)) {
+        return false;
+    }
+    m_conflictsChanged = true;
+    return true;
+}
+
+bool SqliteRepository::resolveConflict(
+    const Id &conflictId, const Id &selectedOperationId, QString *errorMessage)
+{
+    if (!isOpen())
+        return reject(errorMessage, QStringLiteral("Repository is not open."));
+    const auto current = conflictRecord(conflictId);
+    if (!current || current->isResolved())
+        return reject(errorMessage, QStringLiteral("Conflict does not exist or is already resolved."));
+    if (!current->operationIds.contains(selectedOperationId) || !operation(selectedOperationId))
+        return reject(errorMessage, QStringLiteral("Conflict resolution must select one of its logged versions."));
+
+    QJsonArray operationIds;
+    for (const QString &id : current->operationIds)
+        operationIds.append(id);
+    Operation resolution = makeLocalOperation(current->spaceId, current->entityId, QStringLiteral("conflict.resolve"),
+        QJsonObject{
+            {QStringLiteral("conflict_id"), current->id},
+            {QStringLiteral("field"), current->field},
+            {QStringLiteral("operation_ids"), operationIds},
+            {QStringLiteral("selected_op_id"), selectedOperationId},
+        }, utcNow());
+
+    Transaction transaction(m_db);
+    if (!transaction.start(errorMessage))
+        return false;
+    m_conflictsChanged = false;
+    if (!appendLocalInTransaction(resolution, errorMessage)
+        || !materializeRemote(resolution, errorMessage)
+        || !transaction.commit(errorMessage)) {
+        return false;
+    }
+    emit conflictsChanged();
+    emit entriesChanged(current->spaceId, QDate());
+    return accept(errorMessage);
+}
+
+QVector<Operation> SqliteRepository::entityOperations(const Id &entityId) const
+{
+    QVector<Operation> result;
+    if (!isOpen())
+        return result;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    query.prepare(QStringLiteral(
+        "SELECT %1 FROM operations WHERE entity_id = ? ORDER BY device_id, sequence").arg(OperationColumns));
+    query.addBindValue(entityId);
+    if (!query.exec())
+        return result;
+    while (query.next())
+        result.push_back(readOperation(query));
+    return result;
+}
+
+SqliteRepository::MergeAction SqliteRepository::prepareMutation(
+    const Operation &operation, QString *errorMessage)
+{
+    const QString field = CausalMerge::mutationField(operation);
+    if (field.isEmpty() || field == QStringLiteral("create"))
+        return MergeAction::Apply;
+
+    QVector<Operation> relevant;
+    const QVector<Operation> history = entityOperations(operation.entityId);
+    for (const Operation &candidate : history) {
+        if (candidate.opId == operation.opId)
+            continue;
+        const QString candidateField = CausalMerge::mutationField(candidate);
+        if (candidateField.isEmpty() || candidateField == QStringLiteral("create"))
+            continue;
+        const bool deleteEditPair = operation.type.startsWith(QStringLiteral("entry."))
+            && candidate.type.startsWith(QStringLiteral("entry."))
+            && (field == QStringLiteral("deleted_at") || candidateField == QStringLiteral("deleted_at"));
+        if (candidateField == field || deleteEditPair)
+            relevant.push_back(candidate);
+    }
+
+    QVector<Operation> heads;
+    for (const Operation &candidate : relevant) {
+        bool superseded = false;
+        for (const Operation &other : relevant) {
+            if (CausalMerge::precedes(candidate, other)) {
+                superseded = true;
+                break;
+            }
+        }
+        if (!superseded)
+            heads.push_back(candidate);
+    }
+    if (heads.isEmpty())
+        return MergeAction::Apply;
+
+    bool allPrecedeIncoming = true;
+    bool incomingPrecedesAll = true;
+    QStringList conflictingOperationIds{operation.opId};
+    bool deletionConflict = field == QStringLiteral("deleted_at");
+    for (const Operation &head : heads) {
+        if (!CausalMerge::precedes(head, operation))
+            allPrecedeIncoming = false;
+        if (!CausalMerge::precedes(operation, head))
+            incomingPrecedesAll = false;
+        if (CausalMerge::areConcurrent(head, operation) && !CausalMerge::sameMutationValue(head, operation)) {
+            conflictingOperationIds.push_back(head.opId);
+            deletionConflict = deletionConflict || CausalMerge::mutationField(head) == QStringLiteral("deleted_at");
+        }
+    }
+    if (allPrecedeIncoming)
+        return MergeAction::Apply;
+    if (incomingPrecedesAll)
+        return MergeAction::Skip;
+    if (conflictingOperationIds.size() == 1)
+        return MergeAction::Apply;
+
+    const QString conflictField = deletionConflict ? QStringLiteral("deleted_at") : field;
+    Conflict conflict;
+    conflict.id = CausalMerge::conflictId(
+        operation.spaceId, operation.entityId, conflictField, conflictingOperationIds);
+    conflict.spaceId = operation.spaceId;
+    conflict.entityId = operation.entityId;
+    conflict.field = conflictField;
+    conflict.operationIds = conflictingOperationIds;
+    conflict.createdAt = operation.createdAt;
+    return storeConflict(conflict, errorMessage) ? MergeAction::Skip : MergeAction::Failed;
+}
+
 bool SqliteRepository::applyRemote(const QVector<Operation> &remoteOperations, QString *errorMessage)
 {
     if (!isOpen())
@@ -1549,6 +1998,7 @@ bool SqliteRepository::applyRemote(const QVector<Operation> &remoteOperations, Q
     Transaction transaction(m_db);
     if (!transaction.start(errorMessage))
         return false;
+    m_conflictsChanged = false;
     for (const Operation &operation : remoteOperations) {
         if (operation.schemaVersion != Operation::CurrentSchemaVersion)
             return reject(errorMessage, QStringLiteral("Unsupported remote operation schema version."));
@@ -1574,10 +2024,131 @@ bool SqliteRepository::applyRemote(const QVector<Operation> &remoteOperations, Q
         if (!appendJournal(operation, errorMessage) || !materializeRemote(operation, errorMessage))
             return false;
     }
-    return transaction.commit(errorMessage) && accept(errorMessage);
+    if (!transaction.commit(errorMessage))
+        return false;
+    if (m_conflictsChanged)
+        emit conflictsChanged();
+    return accept(errorMessage);
+}
+
+bool SqliteRepository::materializeSelection(
+    const Operation &resolution, QSet<Id> &visiting, QString *errorMessage)
+{
+    const Id selectedId = resolution.payload.value(QStringLiteral("selected_op_id")).toString();
+    if (visiting.contains(resolution.opId))
+        return reject(errorMessage, QStringLiteral("Cyclic conflict resolution reference."));
+    visiting.insert(resolution.opId);
+    const auto selected = operation(selectedId);
+    if (!selected)
+        return reject(errorMessage, QStringLiteral("Selected conflict version is absent from the journal."));
+    if (selected->type == QStringLiteral("conflict.resolve"))
+        return materializeSelection(*selected, visiting, errorMessage);
+
+    if (selected->type.startsWith(QStringLiteral("entry."))
+        && selected->type != QStringLiteral("entry.delete")
+        && selected->type != QStringLiteral("entry.restore")
+        && selected->type != QStringLiteral("entry.create")) {
+        bool deleted = false;
+        const auto current = entryRecord(selected->entityId, true, &deleted);
+        if (current && deleted
+            && !executeSql(m_db, QStringLiteral("UPDATE entries SET deleted_at = NULL WHERE id = ?"),
+                {selected->entityId}, errorMessage)) {
+            return false;
+        }
+    }
+    return materializeOperation(*selected, errorMessage);
+}
+
+bool SqliteRepository::materializeResolution(const Operation &operation, QString *errorMessage)
+{
+    const Id conflictId = operation.payload.value(QStringLiteral("conflict_id")).toString();
+    const Id selectedId = operation.payload.value(QStringLiteral("selected_op_id")).toString();
+    const auto current = conflictRecord(conflictId);
+    if (!current || current->spaceId != operation.spaceId || current->entityId != operation.entityId
+        || !current->operationIds.contains(selectedId)) {
+        return reject(errorMessage, QStringLiteral("Conflict resolution references an unknown conflict or version."));
+    }
+
+    QStringList payloadIds;
+    const QJsonValue idsValue = operation.payload.value(QStringLiteral("operation_ids"));
+    if (!idsValue.isArray())
+        return reject(errorMessage, QStringLiteral("Conflict resolution must reference its conflicting operations."));
+    for (const QJsonValue &id : idsValue.toArray())
+        payloadIds.push_back(id.toString());
+    QStringList expectedIds = current->operationIds;
+    payloadIds.sort(Qt::CaseSensitive);
+    expectedIds.sort(Qt::CaseSensitive);
+    if (payloadIds != expectedIds)
+        return reject(errorMessage, QStringLiteral("Conflict resolution references a different operation set."));
+
+    QVector<Operation> resolutions;
+    for (const Operation &candidate : entityOperations(operation.entityId)) {
+        if (candidate.opId != operation.opId && candidate.type == QStringLiteral("conflict.resolve")
+            && candidate.payload.value(QStringLiteral("conflict_id")).toString() == conflictId) {
+            resolutions.push_back(candidate);
+        }
+    }
+    QVector<Operation> heads;
+    for (const Operation &candidate : resolutions) {
+        bool superseded = false;
+        for (const Operation &other : resolutions) {
+            if (CausalMerge::precedes(candidate, other)) {
+                superseded = true;
+                break;
+            }
+        }
+        if (!superseded)
+            heads.push_back(candidate);
+    }
+
+    bool incomingPrecedesAll = !heads.isEmpty();
+    QStringList parallelIds{operation.opId};
+    for (const Operation &head : heads) {
+        if (!CausalMerge::precedes(operation, head))
+            incomingPrecedesAll = false;
+        if (CausalMerge::areConcurrent(head, operation)
+            && head.payload.value(QStringLiteral("selected_op_id")) != operation.payload.value(QStringLiteral("selected_op_id"))) {
+            parallelIds.push_back(head.opId);
+        }
+    }
+    if (parallelIds.size() > 1) {
+        Conflict parallel;
+        parallel.id = CausalMerge::conflictId(
+            operation.spaceId, operation.entityId, current->field, parallelIds);
+        parallel.spaceId = operation.spaceId;
+        parallel.entityId = operation.entityId;
+        parallel.field = current->field;
+        parallel.operationIds = parallelIds;
+        parallel.createdAt = operation.createdAt;
+        return storeConflict(parallel, errorMessage);
+    }
+    if (!incomingPrecedesAll) {
+        QSet<Id> visiting;
+        if (!materializeSelection(operation, visiting, errorMessage))
+            return false;
+    }
+    if (!executeSql(m_db, QStringLiteral(
+            "UPDATE sync_conflicts SET resolution_operation_id = ? WHERE id = ?"),
+            {operation.opId, conflictId}, errorMessage)) {
+        return false;
+    }
+    m_conflictsChanged = true;
+    return true;
 }
 
 bool SqliteRepository::materializeRemote(const Operation &operation, QString *errorMessage)
+{
+    if (operation.type == QStringLiteral("conflict.resolve"))
+        return materializeResolution(operation, errorMessage);
+    const MergeAction action = prepareMutation(operation, errorMessage);
+    if (action == MergeAction::Failed)
+        return false;
+    if (action == MergeAction::Skip)
+        return true;
+    return materializeOperation(operation, errorMessage);
+}
+
+bool SqliteRepository::materializeOperation(const Operation &operation, QString *errorMessage)
 {
     if (operation.type == QStringLiteral("space.create")) {
         if (operation.entityId != operation.spaceId)
@@ -1653,6 +2224,29 @@ bool SqliteRepository::materializeRemote(const Operation &operation, QString *er
     const auto current = entryRecord(operation.entityId, false);
     if (!current || current->spaceId != operation.spaceId)
         return reject(errorMessage, QStringLiteral("Remote entry target does not exist or is deleted."));
+
+    if (operation.type == QStringLiteral("entry.attachment_add")) {
+        const auto metadata = attachmentFromPayload(operation, errorMessage);
+        if (!metadata)
+            return false;
+        if (const auto existing = attachmentRecord(operation.entityId, metadata->sha256)) {
+            if (existing->size != metadata->size || existing->mimeType != metadata->mimeType
+                || existing->displayName != metadata->displayName) {
+                return reject(errorMessage, QStringLiteral("Remote attachment link has conflicting metadata."));
+            }
+            return accept(errorMessage);
+        }
+        // A remote operation is materialized before its blob arrives. Sync can
+        // request the hash through missingBlobHashes() without hiding the entry.
+        return insertAttachmentRecord(operation.entityId, *metadata, operation.createdAt, errorMessage);
+    }
+    if (operation.type == QStringLiteral("entry.attachment_remove")) {
+        const QString sha256 = operation.payload.value(QStringLiteral("sha256")).toString();
+        if (!AttachmentPolicy::isValidSha256(sha256))
+            return reject(errorMessage, QStringLiteral("Remote attachment removal has an invalid hash."));
+        return executeSql(m_db, QStringLiteral("DELETE FROM attachments WHERE entry_id = ? AND sha256 = ?"),
+            {operation.entityId, sha256}, errorMessage);
+    }
 
     if (operation.type == QStringLiteral("entry.set_text")) {
         const QString text = operation.payload.value(QStringLiteral("text")).toString();

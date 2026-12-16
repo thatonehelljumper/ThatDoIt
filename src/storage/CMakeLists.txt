@@ -1,8 +1,10 @@
 find_package(Qt6 6.8 REQUIRED COMPONENTS Sql)
 
 add_library(thatdoit_storage STATIC
+    AttachmentStore.h
     SqliteRepository.h
     StoragePaths.h
+    AttachmentStore.cpp
     SqliteRepository.cpp
     StoragePaths.cpp
 )

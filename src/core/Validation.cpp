@@ -1,5 +1,7 @@
 #include "core/Validation.h"
 
+#include "core/AttachmentPolicy.h"
+
 #include <QSet>
 
 namespace ThatDoIt {
@@ -84,19 +86,15 @@ bool validate(const Entry &entry, QString *errorMessage)
 
 bool validate(const AttachmentMetadata &attachment, QString *errorMessage)
 {
-    if (attachment.sha256.size() != 64 || attachment.sha256 != attachment.sha256.toLower()) {
+    if (!AttachmentPolicy::isValidSha256(attachment.sha256)) {
         return reject(errorMessage, QStringLiteral("Attachment SHA-256 must be 64 lowercase hexadecimal characters."));
     }
-    const QString hexDigits = QStringLiteral("0123456789abcdef");
-    for (const QChar character : attachment.sha256) {
-        if (!hexDigits.contains(character)) {
-            return reject(errorMessage, QStringLiteral("Attachment SHA-256 contains a non-hexadecimal character."));
-        }
-    }
-    if (attachment.size < 0)
-        return reject(errorMessage, QStringLiteral("Attachment.size must not be negative."));
-    if (!attachment.mimeType.startsWith(QStringLiteral("image/")) || attachment.mimeType.size() <= 6)
-        return reject(errorMessage, QStringLiteral("Attachment.mimeType must describe an image."));
+    if (attachment.size <= 0)
+        return reject(errorMessage, QStringLiteral("Attachment.size must be positive."));
+    if (attachment.size > AttachmentPolicy::MaximumImageBytes)
+        return reject(errorMessage, QStringLiteral("Attachment.size exceeds the 20 MiB image limit."));
+    if (!AttachmentPolicy::supportedImageMimeTypes().contains(attachment.mimeType))
+        return reject(errorMessage, QStringLiteral("Attachment.mimeType must be PNG, JPEG, GIF or WebP."));
     if (attachment.displayName.trimmed().isEmpty()
         || attachment.displayName != attachment.displayName.trimmed()
         || attachment.displayName == QStringLiteral(".")

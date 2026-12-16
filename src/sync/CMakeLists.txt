@@ -1,6 +1,10 @@
 add_library(thatdoit_sync STATIC
     IOperationLog.h
+    SyncEngine.h
+    SyncProtocol.h
     IOperationLog.cpp
+    SyncEngine.cpp
+    SyncProtocol.cpp
 )
 
 add_library(ThatDoIt::Sync ALIAS thatdoit_sync)

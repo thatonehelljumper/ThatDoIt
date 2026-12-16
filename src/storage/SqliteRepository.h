@@ -1,13 +1,19 @@
 #pragma once
 
+#include "core/AttachmentMetadata.h"
+#include "core/Conflict.h"
 #include "core/IAppRepository.h"
 #include "storage/StoragePaths.h"
 #include "sync/IOperationLog.h"
 
+#include <QSet>
 #include <QSqlDatabase>
+#include <QUrl>
 #include <memory>
 
 namespace ThatDoIt {
+
+class AttachmentStore;
 
 struct StorageIdentity
 {
@@ -66,6 +72,22 @@ public:
     bool deleteEntry(const Id &entryId, QString *errorMessage = nullptr) override;
     bool restoreEntry(const Id &entryId, QString *errorMessage = nullptr) override;
 
+    // Conflict resolution appends conflict.resolve without rewriting the journal.
+    [[nodiscard]] QVector<Conflict> conflicts(bool includeResolved = true) const;
+    [[nodiscard]] std::optional<Conflict> conflict(const Id &conflictId) const;
+    bool resolveConflict(
+        const Id &conflictId, const Id &selectedOperationId, QString *errorMessage = nullptr);
+
+    // Attachment methods live on the concrete backend until the T04 UI adapter;
+    // the existing IAppRepository/MockAppRepository contract stays unchanged.
+    [[nodiscard]] std::optional<AttachmentMetadata> addImageAttachment(
+        const Id &entryId, const QUrl &source, QString *errorMessage = nullptr);
+    bool removeAttachment(const Id &entryId, const QString &sha256, QString *errorMessage = nullptr);
+    [[nodiscard]] QVector<AttachmentMetadata> attachments(const Id &entryId) const;
+    [[nodiscard]] bool hasAttachmentBlob(const QString &sha256) const;
+    [[nodiscard]] QString attachmentBlobPath(const QString &sha256) const;
+    [[nodiscard]] QVector<QString> missingBlobHashes() const;
+
     bool appendLocal(const Operation &operation, QString *errorMessage = nullptr) override;
     bool applyRemote(const QVector<Operation> &operations, QString *errorMessage = nullptr) override;
 
@@ -77,6 +99,10 @@ public:
     [[nodiscard]] Operation::Sequence lastSequence(const Id &deviceId) const override;
     [[nodiscard]] Operation::CausalState receivedSequences() const override;
 
+signals:
+    void attachmentsChanged(const QString &entryId);
+    void conflictsChanged();
+
 private:
     bool migrate(QString *errorMessage);
     bool ensureIdentity(QString *errorMessage);
@@ -86,10 +112,14 @@ private:
         const Id &entryId, bool includeDeleted, bool *deleted = nullptr) const;
     [[nodiscard]] QVector<Entry> childEntries(const Id &parentId, bool includeDeleted) const;
     [[nodiscard]] bool hasChildren(const Id &entryId) const;
+    [[nodiscard]] std::optional<AttachmentMetadata> attachmentRecord(
+        const Id &entryId, const QString &sha256) const;
 
     bool insertEntryRecord(const Entry &entry, QString *errorMessage);
     bool insertSpaceRecord(const Space &space, QString *errorMessage);
     bool shiftSiblingsForInsert(const Entry &entry, QString *errorMessage);
+    bool insertAttachmentRecord(
+        const Id &entryId, const AttachmentMetadata &metadata, const QDateTime &createdAt, QString *errorMessage);
 
     Operation makeLocalOperation(
         const Id &spaceId,
@@ -100,7 +130,15 @@ private:
     bool appendLocalInTransaction(Operation operation, QString *errorMessage);
     bool appendJournal(const Operation &operation, QString *errorMessage);
     bool advanceReceivedSequence(const Id &deviceId, QString *errorMessage);
+    enum class MergeAction { Apply, Skip, Failed };
+    MergeAction prepareMutation(const Operation &operation, QString *errorMessage);
     bool materializeRemote(const Operation &operation, QString *errorMessage);
+    bool materializeOperation(const Operation &operation, QString *errorMessage);
+    bool materializeResolution(const Operation &operation, QString *errorMessage);
+    bool materializeSelection(const Operation &resolution, QSet<Id> &visiting, QString *errorMessage);
+    [[nodiscard]] QVector<Operation> entityOperations(const Id &entityId) const;
+    [[nodiscard]] std::optional<Conflict> conflictRecord(const Id &conflictId) const;
+    bool storeConflict(const Conflict &conflict, QString *errorMessage);
 
     bool updateEntryText(const Entry &entry, const QString &text, const QDateTime &now, QString *errorMessage);
     bool updateEntryDate(const Entry &entry, const QDate &date, const QDateTime &now, QString *errorMessage);
@@ -112,6 +150,7 @@ private:
         const Entry &entry, bool deleted, const QDateTime &now, QString *errorMessage);
 
     std::unique_ptr<IStoragePaths> m_paths;
+    std::unique_ptr<AttachmentStore> m_attachmentStore;
     StorageIdentity m_requestedIdentity;
     QSqlDatabase m_db;
     QString m_connectionName;
@@ -120,6 +159,7 @@ private:
     Id m_authorId;
     int m_schemaVersion = 0;
     bool m_open = false;
+    bool m_conflictsChanged = false;
 };
 
 } // namespace ThatDoIt
