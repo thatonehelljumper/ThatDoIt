@@ -1,0 +1,236 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Item {
+    id: root
+
+    property string selectedDate: Qt.formatDate(new Date(), "yyyy-MM-dd")
+    property string status: ""
+    property var spacesModel: {
+        appRepository.revision
+        return appRepository.spaces()
+    }
+    property var previewModel: {
+        appRepository.revision
+        var all = appRepository.entriesForDay(
+            spaceCombo.currentIndex >= 0 ? spacesModel[spaceCombo.currentIndex].id : appRepository.diarySpaceId(),
+            selectedDate, true)
+        var result = []
+        for (var i = 0; i < all.length; ++i)
+            if (all[i].topLevel) result.push(all[i])
+        return result
+    }
+
+    signal dayRequested(string spaceId, string dateIso)
+
+    function validDate(value) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+        var parsed = new Date(value + "T12:00:00")
+        return !isNaN(parsed.getTime()) && Qt.formatDate(parsed, "yyyy-MM-dd") === value
+    }
+
+    function addEntry() {
+        status = ""
+        if (!validDate(dateField.text)) {
+            status = qsTr("Дата указывается в формате ГГГГ-ММ-ДД.")
+            return
+        }
+        if (titleField.text.trim() === "") {
+            status = qsTr("Введите текст записи.")
+            return
+        }
+        var id = appRepository.createEntry(spacesModel[spaceCombo.currentIndex].id,
+            dateField.text, kindCombo.currentIndex === 1, titleField.text,
+            descriptionField.text, timeField.text, completedCheck.checked, "")
+        if (!id) {
+            status = appRepository.lastError
+            return
+        }
+        selectedDate = dateField.text
+        status = qsTr("Добавлено первой строкой выбранного дня.")
+        titleField.text = ""
+        descriptionField.text = ""
+        timeField.text = ""
+        completedCheck.checked = false
+    }
+
+    Flickable {
+        anchors.fill: parent
+        contentHeight: content.implicitHeight + 48
+        clip: true
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+        ColumnLayout {
+            id: content
+            x: 24
+            y: 24
+            width: Math.min(parent.width - 48, 900)
+            spacing: 16
+
+            Text {
+                text: qsTr("Планировщик")
+                color: Theme.text
+                font.pixelSize: 28
+                font.bold: true
+            }
+            Text {
+                text: qsTr("Создавайте записи на прошедшие, текущие и будущие даты. Здесь отображаются те же данные, что и в ежедневнике.")
+                color: Theme.textMuted
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: formColumn.implicitHeight + 32
+                radius: Theme.radiusLarge
+                color: Theme.surface
+                border.color: Theme.border
+
+                ColumnLayout {
+                    id: formColumn
+                    anchors.fill: parent
+                    anchors.margins: 16
+                    spacing: 12
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Text { text: qsTr("Дата"); color: Theme.textMuted; font.pixelSize: 12 }
+                            AppField {
+                                id: dateField
+                                text: root.selectedDate
+                                placeholderText: "ГГГГ-ММ-ДД"
+                                inputMethodHints: Qt.ImhDate
+                                Layout.fillWidth: true
+                                onEditingFinished: if (root.validDate(text)) root.selectedDate = text
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Text { text: qsTr("Пространство"); color: Theme.textMuted; font.pixelSize: 12 }
+                            ComboBox {
+                                id: spaceCombo
+                                model: root.spacesModel
+                                textRole: "name"
+                                Layout.fillWidth: true
+                                implicitHeight: 42
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Text { text: qsTr("Тип записи"); color: Theme.textMuted; font.pixelSize: 12 }
+                            ComboBox {
+                                id: kindCombo
+                                model: [qsTr("Обычный пункт"), qsTr("Полноценная задача")]
+                                Layout.fillWidth: true
+                                implicitHeight: 42
+                            }
+                        }
+                        ColumnLayout {
+                            visible: kindCombo.currentIndex === 1
+                            Layout.fillWidth: true
+                            Text { text: qsTr("Время (необязательно)"); color: Theme.textMuted; font.pixelSize: 12 }
+                            AppField {
+                                id: timeField
+                                placeholderText: "ЧЧ:мм"
+                                inputMethodHints: Qt.ImhTime
+                                Layout.fillWidth: true
+                            }
+                        }
+                    }
+
+                    AppField {
+                        id: titleField
+                        placeholderText: kindCombo.currentIndex === 1 ? qsTr("Название задачи") : qsTr("Текст пункта")
+                        Layout.fillWidth: true
+                        onAccepted: root.addEntry()
+                    }
+                    AppField {
+                        id: descriptionField
+                        visible: kindCombo.currentIndex === 1
+                        placeholderText: qsTr("Описание (необязательно)")
+                        Layout.fillWidth: true
+                    }
+                    CheckBox {
+                        id: completedCheck
+                        text: qsTr("Сразу отметить выполненной")
+                    }
+                    Text {
+                        visible: root.status !== ""
+                        text: root.status
+                        color: appRepository.lastError && root.status === appRepository.lastError ? Theme.danger : Theme.success
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        AppButton {
+                            text: kindCombo.currentIndex === 1 ? qsTr("+ Добавить задачу") : qsTr("+ Добавить пункт")
+                            variant: "primary"
+                            Layout.fillWidth: true
+                            onClicked: root.addEntry()
+                        }
+                        AppButton {
+                            text: qsTr("Открыть день")
+                            enabled: spaceCombo.currentIndex >= 0 && root.validDate(dateField.text)
+                            onClicked: root.dayRequested(spacesModel[spaceCombo.currentIndex].id, dateField.text)
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: qsTr("Записи выбранного дня")
+                color: Theme.text
+                font.pixelSize: 19
+                font.bold: true
+                Layout.topMargin: 8
+            }
+            Text {
+                visible: root.previewModel.length === 0
+                text: qsTr("Пока пусто — новая запись станет первой строкой.")
+                color: Theme.textMuted
+            }
+            Repeater {
+                model: root.previewModel
+                delegate: Rectangle {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    height: 52
+                    radius: Theme.radiusSmall
+                    color: Theme.surface
+                    border.color: Theme.border
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        Text {
+                            text: modelData.completed ? "✓" : "○"
+                            color: modelData.completed ? Theme.success : Theme.textMuted
+                        }
+                        Text {
+                            text: modelData.text
+                            color: Theme.text
+                            font.strikeout: modelData.completed
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                        Text {
+                            text: modelData.kind === "task" ? qsTr("Задача") : qsTr("Пункт")
+                            color: Theme.textMuted
+                            font.pixelSize: 12
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

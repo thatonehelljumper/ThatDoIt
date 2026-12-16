@@ -1,0 +1,186 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Rectangle {
+    id: root
+
+    property string currentPage: "home"
+    property string currentSpaceId: ""
+    property var spacesModel: {
+        appRepository.revision
+        return appRepository.spaces()
+    }
+
+    signal navigateRequested(string page)
+    signal spaceRequested(string spaceId)
+    signal createCategoryRequested()
+    signal renameCategoryRequested(string spaceId, string currentName)
+
+    color: Theme.sidebar
+    implicitWidth: 232
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: 14
+        spacing: 6
+
+        RowLayout {
+            spacing: 10
+            Layout.bottomMargin: 18
+            Layout.fillWidth: true
+
+            Rectangle {
+                width: 34
+                height: 34
+                radius: 10
+                color: Theme.accent
+                Text {
+                    anchors.centerIn: parent
+                    text: "✓"
+                    color: "white"
+                    font.pixelSize: 21
+                    font.bold: true
+                }
+            }
+            Text {
+                text: "ThatDoIt"
+                color: Theme.text
+                font.pixelSize: 21
+                font.bold: true
+            }
+        }
+
+        AppButton {
+            text: qsTr("Главная")
+            selected: root.currentPage === "home"
+            variant: "ghost"
+            alignLeft: true
+            Layout.fillWidth: true
+            onClicked: root.navigateRequested("home")
+        }
+        AppButton {
+            text: appRepository.unreadNotifications > 0
+                ? qsTr("Уведомления  ·  %1").arg(appRepository.unreadNotifications)
+                : qsTr("Уведомления")
+            selected: root.currentPage === "notifications"
+            variant: "ghost"
+            alignLeft: true
+            Layout.fillWidth: true
+            onClicked: root.navigateRequested("notifications")
+        }
+        AppButton {
+            text: qsTr("Поиск")
+            selected: root.currentPage === "search"
+            variant: "ghost"
+            alignLeft: true
+            Layout.fillWidth: true
+            onClicked: root.navigateRequested("search")
+        }
+
+        Item { height: 8 }
+
+        AppButton {
+            text: qsTr("Ежедневник")
+            selected: root.currentPage === "diary"
+            variant: "ghost"
+            alignLeft: true
+            Layout.fillWidth: true
+            onClicked: root.spaceRequested(appRepository.diarySpaceId())
+        }
+        AppButton {
+            text: qsTr("Планировщик")
+            selected: root.currentPage === "planner"
+            variant: "ghost"
+            alignLeft: true
+            Layout.fillWidth: true
+            onClicked: root.navigateRequested("planner")
+        }
+
+        RowLayout {
+            Layout.topMargin: 14
+            Layout.fillWidth: true
+            Text {
+                text: qsTr("КАТЕГОРИИ")
+                color: Theme.textMuted
+                font.pixelSize: 11
+                font.bold: true
+                Layout.fillWidth: true
+            }
+            AppButton {
+                text: "+"
+                variant: "ghost"
+                implicitWidth: 34
+                implicitHeight: 32
+                ToolTip.text: qsTr("Создать категорию")
+                ToolTip.visible: hovered
+                onClicked: root.createCategoryRequested()
+            }
+        }
+
+        Flickable {
+            id: categoryFlicker
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            implicitHeight: 120
+            contentHeight: categoryColumn.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+            ColumnLayout {
+                id: categoryColumn
+                width: categoryFlicker.width
+                spacing: 3
+
+                Repeater {
+                    model: root.spacesModel
+                    delegate: RowLayout {
+                        required property var modelData
+                        visible: modelData.kind === "category"
+                        width: categoryColumn.width
+                        spacing: 0
+
+                        AppButton {
+                            text: modelData.name
+                            variant: "ghost"
+                            alignLeft: true
+                            selected: root.currentSpaceId === modelData.id && root.currentPage === "category"
+                            Layout.fillWidth: true
+                            onClicked: root.spaceRequested(modelData.id)
+                        }
+                        AppButton {
+                            text: "✎"
+                            variant: "ghost"
+                            implicitWidth: 32
+                            implicitHeight: 32
+                            Accessible.name: qsTr("Переименовать %1").arg(modelData.name)
+                            ToolTip.text: Accessible.name
+                            ToolTip.visible: hovered
+                            onClicked: root.renameCategoryRequested(modelData.id, modelData.name)
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: 1; color: Theme.border; Layout.fillWidth: true }
+
+        AppButton {
+            text: qsTr("Устройства")
+            selected: root.currentPage === "devices"
+            variant: "ghost"
+            alignLeft: true
+            Layout.fillWidth: true
+            onClicked: root.navigateRequested("devices")
+        }
+        AppButton {
+            text: qsTr("Настройки")
+            selected: root.currentPage === "settings"
+            variant: "ghost"
+            alignLeft: true
+            Layout.fillWidth: true
+            onClicked: root.navigateRequested("settings")
+        }
+    }
+}

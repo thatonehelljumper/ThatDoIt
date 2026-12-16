@@ -16,19 +16,39 @@ add_subdirectory(src/core)
 add_subdirectory(src/sync)
 add_subdirectory(src/storage)
 add_subdirectory(src/platform)
+add_subdirectory(src/ui)
 
 qt_add_executable(ThatDoIt
     src/app/main.cpp
 )
 
-set_source_files_properties(src/ui/Main.qml PROPERTIES
-    QT_RESOURCE_ALIAS Main.qml
-)
+foreach(qml_file IN ITEMS
+        Main.qml Theme.qml AppButton.qml AppField.qml NavigationPane.qml EntryRow.qml
+        DayView.qml HistoryPanel.qml HomeView.qml PlannerView.qml TaskPanel.qml
+        SearchView.qml NotificationsView.qml DevicesView.qml SettingsView.qml)
+    set_source_files_properties("src/ui/${qml_file}" PROPERTIES QT_RESOURCE_ALIAS "${qml_file}")
+endforeach()
+set_source_files_properties(src/ui/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_qml_module(ThatDoIt
     URI ThatDoIt
     VERSION 1.0
-    QML_FILES src/ui/Main.qml
+    QML_FILES
+        src/ui/Main.qml
+        src/ui/Theme.qml
+        src/ui/AppButton.qml
+        src/ui/AppField.qml
+        src/ui/NavigationPane.qml
+        src/ui/EntryRow.qml
+        src/ui/DayView.qml
+        src/ui/HistoryPanel.qml
+        src/ui/HomeView.qml
+        src/ui/PlannerView.qml
+        src/ui/TaskPanel.qml
+        src/ui/SearchView.qml
+        src/ui/NotificationsView.qml
+        src/ui/DevicesView.qml
+        src/ui/SettingsView.qml
 )
 
 target_compile_definitions(ThatDoIt PRIVATE
@@ -37,6 +57,7 @@ target_compile_definitions(ThatDoIt PRIVATE
 
 target_link_libraries(ThatDoIt PRIVATE
     ThatDoIt::Core
+    ThatDoIt::UI
     Qt6::Quick
     Qt6::QuickControls2
 )

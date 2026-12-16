@@ -5,41 +5,375 @@ import QtQuick.Layouts
 ApplicationWindow {
     id: window
 
-    width: 480
-    height: 320
-    minimumWidth: 320
-    minimumHeight: 240
+    width: 1280
+    height: 800
+    minimumWidth: 360
+    minimumHeight: 600
     visible: true
     title: "ThatDoIt"
-    color: "#f5f6f8"
+    color: Theme.window
 
-    ColumnLayout {
+    property string currentPage: "home"
+    property string selectedSpaceId: appRepository.diarySpaceId()
+    property string selectedDate: Qt.formatDate(new Date(), "yyyy-MM-dd")
+    property string selectedTaskId: ""
+    property string dismissedError: ""
+    readonly property bool compact: width < 900
+    readonly property bool showThirdArea: width >= 1180
+    readonly property bool taskInline: selectedTaskId !== "" && !showThirdArea
+    readonly property bool rightAreaVisible: showThirdArea &&
+        (selectedTaskId !== "" || currentPage === "diary" || currentPage === "category")
+
+    function today() {
+        return Qt.formatDate(new Date(), "yyyy-MM-dd")
+    }
+
+    function navigate(page) {
+        currentPage = page
+        selectedTaskId = ""
+        navigationDrawer.close()
+        if (page === "search")
+            searchView.activate()
+        else
+            searchView.deactivate()
+    }
+
+    function openSpace(spaceId) {
+        searchView.deactivate()
+        Qt.inputMethod.hide()
+        selectedSpaceId = spaceId
+        selectedDate = today()
+        selectedTaskId = ""
+        currentPage = spaceId === appRepository.diarySpaceId() ? "diary" : "category"
+        navigationDrawer.close()
+    }
+
+    function openDay(spaceId, dateIso) {
+        searchView.deactivate()
+        Qt.inputMethod.hide()
+        selectedSpaceId = spaceId
+        selectedDate = dateIso
+        currentPage = spaceId === appRepository.diarySpaceId() ? "diary" : "category"
+        navigationDrawer.close()
+        historyDrawer.close()
+    }
+
+    function openEntry(entryData) {
+        selectedTaskId = ""
+        openDay(entryData.spaceId, entryData.date)
+        if (entryData.kind === "task")
+            selectedTaskId = entryData.id
+    }
+
+    function pageIndex() {
+        switch (currentPage) {
+        case "home": return 0
+        case "notifications": return 1
+        case "search": return 2
+        case "diary":
+        case "category": return 3
+        case "planner": return 4
+        case "devices": return 5
+        case "settings": return 6
+        default: return 0
+        }
+    }
+
+    function pageTitle() {
+        if (taskInline) return qsTr("Задача")
+        switch (currentPage) {
+        case "home": return qsTr("Главная")
+        case "notifications": return qsTr("Уведомления")
+        case "search": return qsTr("Поиск")
+        case "planner": return qsTr("Планировщик")
+        case "devices": return qsTr("Устройства")
+        case "settings": return qsTr("Настройки")
+        case "category": return appRepository.spaceName(selectedSpaceId)
+        default: return qsTr("Ежедневник")
+        }
+    }
+
+    function createQuickTask() {
+        var id = appRepository.createEntry(appRepository.diarySpaceId(), today(), true,
+            qsTr("Новая задача"), "", "", false, "")
+        if (id) {
+            openDay(appRepository.diarySpaceId(), today())
+            selectedTaskId = id
+        }
+    }
+
+    RowLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        NavigationPane {
+            visible: !window.compact
+            Layout.preferredWidth: 232
+            Layout.fillHeight: true
+            currentPage: window.currentPage
+            currentSpaceId: window.selectedSpaceId
+            onNavigateRequested: function(page) { window.navigate(page) }
+            onSpaceRequested: function(spaceId) { window.openSpace(spaceId) }
+            onCreateCategoryRequested: {
+                categoryDialog.editingSpaceId = ""
+                categoryDialog.open()
+            }
+            onRenameCategoryRequested: function(spaceId, currentName) {
+                categoryDialog.editingSpaceId = spaceId
+                categoryDialog.categoryName = currentName
+                categoryDialog.open()
+            }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            color: Theme.window
+
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 0
+
+                Rectangle {
+                    visible: window.compact
+                    Layout.fillWidth: true
+                    implicitHeight: 58
+                    color: Theme.surface
+                    border.color: Theme.border
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 18
+                        AppButton {
+                            text: "☰"
+                            variant: "ghost"
+                            implicitWidth: 42
+                            Accessible.name: qsTr("Открыть навигацию")
+                            onClicked: navigationDrawer.open()
+                        }
+                        Text {
+                            text: window.pageTitle()
+                            color: Theme.text
+                            font.pixelSize: 18
+                            font.bold: true
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                    }
+                }
+
+                StackLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    currentIndex: window.taskInline ? 1 : 0
+
+                    StackLayout {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        currentIndex: window.pageIndex()
+
+                        HomeView {
+                            onTodayRequested: window.openDay(appRepository.diarySpaceId(), window.today())
+                            onQuickTaskRequested: window.createQuickTask()
+                            onEntryRequested: function(entryData) { window.openEntry(entryData) }
+                        }
+                        NotificationsView {}
+                        SearchView {
+                            id: searchView
+                            onEntryRequested: function(entryData) { window.openEntry(entryData) }
+                        }
+                        DayView {
+                            spaceId: window.selectedSpaceId
+                            spaceName: appRepository.spaceName(window.selectedSpaceId)
+                            selectedDate: window.selectedDate
+                            historyButtonVisible: !window.showThirdArea
+                            onSelectedDateChanged: window.selectedDate = selectedDate
+                            onDateChanged: function(dateIso) { window.selectedDate = dateIso }
+                            onTaskRequested: function(entryId) { window.selectedTaskId = entryId }
+                            onHistoryRequested: {
+                                if (!window.showThirdArea) historyDrawer.open()
+                            }
+                        }
+                        PlannerView {
+                            onDayRequested: function(spaceId, dateIso) { window.openDay(spaceId, dateIso) }
+                        }
+                        DevicesView {}
+                        SettingsView {}
+                    }
+
+                    TaskPanel {
+                        entryId: window.selectedTaskId
+                        backVisible: true
+                        onCloseRequested: window.selectedTaskId = ""
+                        onDeleted: window.selectedTaskId = ""
+                        onDateMoved: function(dateIso) { window.selectedDate = dateIso }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            visible: window.rightAreaVisible
+            Layout.preferredWidth: 344
+            Layout.fillHeight: true
+            color: Theme.surface
+            border.color: Theme.border
+
+            StackLayout {
+                anchors.fill: parent
+                currentIndex: window.selectedTaskId !== "" ? 0 : 1
+                TaskPanel {
+                    entryId: window.selectedTaskId
+                    onCloseRequested: window.selectedTaskId = ""
+                    onDeleted: window.selectedTaskId = ""
+                    onDateMoved: function(dateIso) { window.selectedDate = dateIso }
+                }
+                HistoryPanel {
+                    spaceId: window.selectedSpaceId
+                    selectedDate: window.selectedDate
+                    onDateRequested: function(dateIso) { window.selectedDate = dateIso }
+                }
+            }
+        }
+    }
+
+    Drawer {
+        id: navigationDrawer
+        edge: Qt.LeftEdge
+        width: Math.min(window.width * 0.86, 310)
+        height: window.height
+        NavigationPane {
+            anchors.fill: parent
+            currentPage: window.currentPage
+            currentSpaceId: window.selectedSpaceId
+            onNavigateRequested: function(page) { window.navigate(page) }
+            onSpaceRequested: function(spaceId) { window.openSpace(spaceId) }
+            onCreateCategoryRequested: {
+                navigationDrawer.close()
+                categoryDialog.editingSpaceId = ""
+                categoryDialog.open()
+            }
+            onRenameCategoryRequested: function(spaceId, currentName) {
+                navigationDrawer.close()
+                categoryDialog.editingSpaceId = spaceId
+                categoryDialog.categoryName = currentName
+                categoryDialog.open()
+            }
+        }
+    }
+
+    Drawer {
+        id: historyDrawer
+        edge: Qt.RightEdge
+        width: Math.min(window.width * 0.92, 360)
+        height: window.height
+        HistoryPanel {
+            anchors.fill: parent
+            spaceId: window.selectedSpaceId
+            selectedDate: window.selectedDate
+            closeVisible: true
+            onDateRequested: function(dateIso) {
+                window.selectedDate = dateIso
+                historyDrawer.close()
+            }
+            onCloseRequested: historyDrawer.close()
+        }
+    }
+
+    Dialog {
+        id: categoryDialog
+        property string editingSpaceId: ""
+        property alias categoryName: categoryNameField.text
+        title: editingSpaceId ? qsTr("Переименовать категорию") : qsTr("Новая категория")
+        modal: true
+        standardButtons: Dialog.Cancel | Dialog.Ok
         anchors.centerIn: parent
-        width: Math.min(parent.width - 48, 360)
-        spacing: 12
-
-        Label {
-            text: "ThatDoIt"
-            color: "#20242c"
-            font.pixelSize: 32
-            font.bold: true
-            Layout.fillWidth: true
+        onOpened: {
+            if (!editingSpaceId) categoryNameField.text = ""
+            categoryNameField.forceActiveFocus()
         }
-
-        Label {
-            text: qsTr("Ежедневник и задачник")
-            color: "#4c5565"
-            font.pixelSize: 18
-            wrapMode: Label.Wrap
-            Layout.fillWidth: true
+        AppField {
+            id: categoryNameField
+            width: 300
+            placeholderText: qsTr("Название категории")
+            onAccepted: categoryDialog.accept()
         }
-
-        Label {
-            text: qsTr("Локально на ваших устройствах")
-            color: "#737d8e"
-            font.pixelSize: 13
-            wrapMode: Label.Wrap
-            Layout.fillWidth: true
+        onAccepted: {
+            if (categoryNameField.text.trim() === "") return
+            if (editingSpaceId) {
+                appRepository.renameSpace(editingSpaceId, categoryNameField.text)
+            } else {
+                var id = appRepository.createSpace(categoryNameField.text)
+                if (id) window.openSpace(id)
+            }
         }
+    }
+
+    Rectangle {
+        parent: window.contentItem
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 18
+        width: Math.min(parent.width - 32, errorText.implicitWidth + 120)
+        implicitHeight: 48
+        radius: Theme.radiusSmall
+        color: Theme.dangerSoft
+        border.color: Theme.danger
+        visible: appRepository.lastError !== "" && appRepository.lastError !== window.dismissedError
+        z: 100
+        RowLayout {
+            anchors.fill: parent
+            anchors.margins: 8
+            Text {
+                id: errorText
+                text: appRepository.lastError
+                color: Theme.danger
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+            AppButton {
+                text: "×"
+                variant: "ghost"
+                implicitWidth: 34
+                onClicked: window.dismissedError = appRepository.lastError
+            }
+        }
+    }
+
+    Connections {
+        target: Qt.application
+        function onStateChanged() {
+            if (Qt.application.state !== Qt.ApplicationActive) {
+                searchView.deactivate()
+                Qt.inputMethod.hide()
+            }
+        }
+    }
+
+    onClosing: function(close) {
+        searchView.deactivate()
+        Qt.inputMethod.hide()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+1"
+        onActivated: window.navigate("home")
+    }
+    Shortcut {
+        sequence: "Ctrl+2"
+        onActivated: window.openSpace(appRepository.diarySpaceId())
+    }
+    Shortcut {
+        sequence: "Ctrl+F"
+        onActivated: window.navigate("search")
+    }
+    Shortcut {
+        sequence: "Ctrl+N"
+        onActivated: window.createQuickTask()
+    }
+    Shortcut {
+        sequence: "Escape"
+        enabled: window.selectedTaskId !== ""
+        onActivated: window.selectedTaskId = ""
     }
 }
