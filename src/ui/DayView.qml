@@ -8,6 +8,7 @@ Item {
     property string spaceId: ""
     property string selectedDate: ""
     property string spaceName: ""
+    property string spaceSyncScope: ""
     property bool historyButtonVisible: true
     property string lastCompletedId: ""
     property var dayEntries: {
@@ -65,6 +66,14 @@ Item {
                     color: Theme.textMuted
                     font.pixelSize: 13
                     font.bold: true
+                }
+                Text {
+                    visible: root.spaceSyncScope !== ""
+                    text: root.spaceSyncScope === "local_only"
+                        ? qsTr("Только это устройство")
+                        : qsTr("Синхронизируется между вашими устройствами")
+                    color: Theme.textMuted
+                    font.pixelSize: 11
                 }
                 Text {
                     text: Qt.formatDate(new Date(root.selectedDate + "T12:00:00"), "d MMMM yyyy")

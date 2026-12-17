@@ -1,4 +1,5 @@
 #include "storage/SqliteRepository.h"
+#include "sync/lan/LanSyncNode.h"
 #include "ui/RepositoryAdapter.h"
 
 #include <QApplication>
@@ -25,8 +26,10 @@ int main(int argc, char *argv[])
         return 1;
     }
 
+    ThatDoIt::LanSyncNode syncNode(repository);
     ThatDoIt::RepositoryAdapter repositoryAdapter(
-        &repository, QStringLiteral(THATDOIT_VERSION));
+        &repository, QStringLiteral(THATDOIT_VERSION), &syncNode);
+    repositoryAdapter.startNetwork();
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("appRepository"), &repositoryAdapter);

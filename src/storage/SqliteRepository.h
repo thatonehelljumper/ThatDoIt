@@ -96,12 +96,17 @@ public:
         QString *errorMessage = nullptr);
 
     [[nodiscard]] QList<Id> sharedSpaceIds() const;
+    [[nodiscard]] bool hasPendingSharedChanges(const Operation::CausalState &synchronizedSequences) const;
     [[nodiscard]] QVector<Device> synchronizationDevices() const;
     [[nodiscard]] std::optional<Device> synchronizationDevice(const Id &deviceId) const;
     [[nodiscard]] QByteArray trustedDeviceCertificate(const Id &deviceId) const;
     bool trustDevice(const Device &device, const QByteArray &key, QString *errorMessage = nullptr);
+    bool renameSynchronizationDevice(const Id &deviceId, const QString &name, QString *errorMessage = nullptr);
+    bool updateSynchronizationDevicePresence(const Device &device, QString *errorMessage = nullptr);
     bool revokeDevice(const Id &deviceId, QString *errorMessage = nullptr);
     bool markDeviceSynchronized(const Id &deviceId, QString *errorMessage = nullptr);
+    bool markDeviceSynchronized(
+        const Id &deviceId, const Operation::CausalState &synchronizedSequences, QString *errorMessage = nullptr);
     bool adoptAuthorForPairing(const Id &authorId, QString *errorMessage = nullptr);
 
     bool appendLocal(const Operation &operation, QString *errorMessage = nullptr) override;

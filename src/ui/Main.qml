@@ -17,6 +17,7 @@ ApplicationWindow {
     property string selectedSpaceId: appRepository.diarySpaceId()
     property string selectedDate: Qt.formatDate(new Date(), "yyyy-MM-dd")
     property string selectedTaskId: ""
+    property string selectedConflictId: ""
     property string dismissedError: ""
     readonly property bool compact: width < 900
     readonly property bool showThirdArea: width >= 1180
@@ -65,6 +66,16 @@ ApplicationWindow {
             selectedTaskId = entryData.id
     }
 
+    function openConflict(conflictId) {
+        searchView.deactivate()
+        Qt.inputMethod.hide()
+        selectedTaskId = ""
+        selectedConflictId = conflictId
+        currentPage = "conflict"
+        navigationDrawer.close()
+        historyDrawer.close()
+    }
+
     function pageIndex() {
         switch (currentPage) {
         case "home": return 0
@@ -75,6 +86,7 @@ ApplicationWindow {
         case "planner": return 4
         case "devices": return 5
         case "settings": return 6
+        case "conflict": return 7
         default: return 0
         }
     }
@@ -88,6 +100,7 @@ ApplicationWindow {
         case "planner": return qsTr("Планировщик")
         case "devices": return qsTr("Устройства")
         case "settings": return qsTr("Настройки")
+        case "conflict": return qsTr("Конфликт синхронизации")
         case "category": return appRepository.spaceName(selectedSpaceId)
         default: return qsTr("Ежедневник")
         }
@@ -177,7 +190,10 @@ ApplicationWindow {
                             onQuickTaskRequested: window.createQuickTask()
                             onEntryRequested: function(entryData) { window.openEntry(entryData) }
                         }
-                        NotificationsView {}
+                        NotificationsView {
+                            onConflictRequested: function(conflictId) { window.openConflict(conflictId) }
+                            onDevicesRequested: window.navigate("devices")
+                        }
                         SearchView {
                             id: searchView
                             onEntryRequested: function(entryData) { window.openEntry(entryData) }
@@ -185,6 +201,10 @@ ApplicationWindow {
                         DayView {
                             spaceId: window.selectedSpaceId
                             spaceName: appRepository.spaceName(window.selectedSpaceId)
+                            spaceSyncScope: {
+                                appRepository.revision
+                                return appRepository.spaceSyncScope(window.selectedSpaceId)
+                            }
                             selectedDate: window.selectedDate
                             historyButtonVisible: !window.showThirdArea
                             onSelectedDateChanged: window.selectedDate = selectedDate
@@ -199,6 +219,11 @@ ApplicationWindow {
                         }
                         DevicesView {}
                         SettingsView {}
+                        ConflictView {
+                            conflictId: window.selectedConflictId
+                            onResolved: window.navigate("notifications")
+                            onBackRequested: window.navigate("notifications")
+                        }
                     }
 
                     TaskPanel {
@@ -290,20 +315,44 @@ ApplicationWindow {
         anchors.centerIn: parent
         onOpened: {
             if (!editingSpaceId) categoryNameField.text = ""
+            categoryScope.currentIndex = editingSpaceId
+                && appRepository.spaceSyncScope(editingSpaceId) === "local_only" ? 1 : 0
             categoryNameField.forceActiveFocus()
         }
-        AppField {
-            id: categoryNameField
-            width: 300
-            placeholderText: qsTr("Название категории")
-            onAccepted: categoryDialog.accept()
+        contentItem: ColumnLayout {
+            width: Math.min(340, window.width - 48)
+            spacing: 12
+            AppField {
+                id: categoryNameField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Название категории")
+                onAccepted: categoryDialog.accept()
+            }
+            Text {
+                text: qsTr("Синхронизация")
+                color: Theme.textMuted
+                font.pixelSize: 12
+            }
+            ComboBox {
+                id: categoryScope
+                Layout.fillWidth: true
+                enabled: categoryDialog.editingSpaceId === ""
+                model: [qsTr("Все мои устройства"), qsTr("Только это устройство")]
+            }
+            Text {
+                text: qsTr("Режим выбирается при создании. После сопряжения уже переданные копии не удаляются автоматически.")
+                color: Theme.textMuted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
         }
         onAccepted: {
             if (categoryNameField.text.trim() === "") return
             if (editingSpaceId) {
                 appRepository.renameSpace(editingSpaceId, categoryNameField.text)
             } else {
-                var id = appRepository.createSpace(categoryNameField.text)
+                var id = appRepository.createSpace(categoryNameField.text, categoryScope.currentIndex === 1)
                 if (id) window.openSpace(id)
             }
         }

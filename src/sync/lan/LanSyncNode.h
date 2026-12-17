@@ -61,18 +61,22 @@ public:
     [[nodiscard]] bool isRunning() const;
     [[nodiscard]] quint16 listeningPort() const;
     [[nodiscard]] QString keyFingerprint() const;
+    [[nodiscard]] QString localDeviceName() const { return m_localDeviceName; }
+    void setLocalDeviceName(const QString &name);
 
     [[nodiscard]] QVector<DiscoveredPeer> discoveredPeers() const;
     void announceNow();
 
     QString beginPairing(QString *errorMessage = nullptr);
     void cancelPairing();
+    [[nodiscard]] QString pairingCode() const { return m_pairingCode; }
     [[nodiscard]] QVector<PairingRequest> pendingPairingRequests() const;
     bool requestPairing(
         const DiscoveredPeer &peer, const QString &code, QString *errorMessage = nullptr);
     bool confirmPairing(const Id &deviceId, bool accepted, QString *errorMessage = nullptr);
 
     bool synchronizeWith(const DiscoveredPeer &peer, QString *errorMessage = nullptr);
+    bool renameDevice(const Id &deviceId, const QString &name, QString *errorMessage = nullptr);
     bool revokeDevice(const Id &deviceId, QString *errorMessage = nullptr);
     [[nodiscard]] QVector<Device> pairedDevices() const;
 
@@ -81,6 +85,7 @@ signals:
     void pairingRequestsChanged();
     void pairedDevicesChanged();
     void pairingFinished(const QString &deviceId, const QString &errorMessage);
+    void synchronizationStarted(const QString &deviceId);
     void synchronizationFinished(const QString &deviceId, const QString &errorMessage);
     void blobTransferProgress(const QString &sha256, qint64 receivedBytes, qint64 totalBytes);
 
@@ -103,6 +108,7 @@ private:
     QList<Session *> m_sessions;
     QList<Session *> m_retiredSessions;
     QHash<Id, DiscoveredPeer> m_discoveredPeers;
+    QString m_localDeviceName;
     QString m_pairingCode;
     QDateTime m_pairingCodeExpiresAt;
     int m_pairingFailures = 0;

@@ -87,7 +87,14 @@ Item {
                     anchors.margins: 16
                     Text { text: "ThatDoIt " + appRepository.applicationVersion; color: Theme.text }
                     Text { text: qsTr("Хранилище: %1").arg(appRepository.storageDescription); color: Theme.textMuted; wrapMode: Text.Wrap; Layout.fillWidth: true }
-                    Text { text: qsTr("Сетевая синхронизация ожидает следующего этапа и здесь не имитируется."); color: Theme.textMuted; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                    Text { text: qsTr("Синхронизация: %1").arg(appRepository.syncStatus); color: Theme.textMuted; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                    Text {
+                        visible: Qt.platform.os === "android"
+                        text: qsTr("На Android синхронизация запускается при открытии, возвращении в приложение и во время активной работы. Постоянная фоновая синхронизация не используется.")
+                        color: Theme.textMuted
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                    }
                 }
             }
         }

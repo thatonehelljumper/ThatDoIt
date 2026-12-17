@@ -3,44 +3,69 @@
 #include "core/Validation.h"
 #include "platform/ImagePicker.h"
 #include "storage/SqliteRepository.h"
+#include "sync/SyncProtocol.h"
+#include "sync/lan/LanSyncNode.h"
 
 #include <QDateTime>
+#include <QGuiApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSettings>
+#include <algorithm>
 
 namespace ThatDoIt {
 
 RepositoryAdapter::RepositoryAdapter(
-    IAppRepository *repository, QString applicationVersion, QObject *parent)
+    IAppRepository *repository, QString applicationVersion, LanSyncNode *syncNode,
+    QObject *parent, bool automaticSync)
     : QObject(parent)
     , m_repository(repository)
+    , m_syncNode(syncNode)
     , m_applicationVersion(std::move(applicationVersion))
 {
     Q_ASSERT(m_repository);
     m_sqliteRepository = qobject_cast<SqliteRepository *>(m_repository);
-    connect(m_repository, &IAppRepository::spacesChanged, this, &RepositoryAdapter::bumpRevision);
+    connect(m_repository, &IAppRepository::spacesChanged, this, [this] {
+        bumpRevision();
+        scheduleAutomaticSync();
+    });
     connect(m_repository, &IAppRepository::entriesChanged, this, [this](const QString &, const QDate &) {
         bumpRevision();
+        scheduleAutomaticSync();
     });
     if (m_sqliteRepository) {
         connect(m_sqliteRepository, &SqliteRepository::attachmentsChanged,
-            this, [this](const QString &) { bumpRevision(); });
+            this, [this](const QString &) {
+                bumpRevision();
+                scheduleAutomaticSync();
+            });
+        connect(m_sqliteRepository, &SqliteRepository::conflictsChanged, this, [this] {
+            bumpRevision();
+            emit syncStateChanged();
+        });
     }
 
     QSettings settings;
     m_profileName = settings.value(QStringLiteral("profile/name"), m_profileName).toString();
     m_deviceName = settings.value(QStringLiteral("device/name"), m_deviceName).toString();
     m_showCompleted = settings.value(QStringLiteral("view/show_completed"), false).toBool();
+    const QStringList readConflicts = settings.value(QStringLiteral("notifications/read_conflicts")).toStringList();
+    for (const QString &id : readConflicts)
+        m_readConflictIds.insert(id);
 
-    Device current;
-    current.id = m_sqliteRepository ? m_sqliteRepository->deviceId() : createId();
-    current.ownerId = m_sqliteRepository ? m_sqliteRepository->authorId() : createId();
-    current.name = m_deviceName;
-#ifdef Q_OS_ANDROID
-    current.platform = Device::Platform::Android;
+    m_currentDevice.id = m_sqliteRepository ? m_sqliteRepository->deviceId() : createId();
+    m_currentDevice.ownerId = m_sqliteRepository ? m_sqliteRepository->authorId() : createId();
+    m_currentDevice.name = m_deviceName;
+#if defined(Q_OS_WIN)
+    m_currentDevice.platform = Device::Platform::Windows;
+#elif defined(Q_OS_ANDROID)
+    m_currentDevice.platform = Device::Platform::Android;
 #else
-    current.platform = Device::Platform::Windows;
+    m_currentDevice.platform = Device::Platform::Other;
 #endif
-    m_devices.push_back(current);
+    if (m_syncNode)
+        m_syncNode->setLocalDeviceName(m_deviceName);
+    configureSync(automaticSync);
 }
 
 QString RepositoryAdapter::storageDescription() const
@@ -53,52 +78,180 @@ QString RepositoryAdapter::storageDescription() const
 QVariantList RepositoryAdapter::notifications() const
 {
     QVariantList result;
-    for (const MockNotification &notification : m_notifications) {
-        result.push_back(QVariantMap{
-            {QStringLiteral("id"), notification.id},
-            {QStringLiteral("title"), notification.title},
-            {QStringLiteral("text"), notification.text},
-            {QStringLiteral("kind"), notification.kind},
-            {QStringLiteral("read"), notification.read},
-        });
+    if (m_sqliteRepository) {
+        const QVector<Conflict> unresolved = m_sqliteRepository->conflicts(false);
+        for (const Conflict &conflict : unresolved) {
+            const QVariantMap details = conflictMap(conflict);
+            Notification notification;
+            notification.id = QStringLiteral("conflict:") + conflict.id;
+            notification.title = QStringLiteral("Конфликт синхронизации");
+            notification.text = QStringLiteral("%1 · %2. Выберите версию, чтобы сохранить её на всех устройствах.")
+                .arg(details.value(QStringLiteral("spaceName")).toString(),
+                    details.value(QStringLiteral("fieldLabel")).toString());
+            notification.kind = QStringLiteral("conflict");
+            notification.targetId = conflict.id;
+            notification.createdAt = conflict.createdAt;
+            notification.read = m_readConflictIds.contains(conflict.id);
+            result.push_back(notificationMap(notification));
+        }
     }
+    for (auto it = m_notifications.crbegin(); it != m_notifications.crend(); ++it)
+        result.push_back(notificationMap(*it));
     return result;
 }
 
 QVariantList RepositoryAdapter::devices() const
 {
     QVariantList result;
-    for (const Device &device : m_devices) {
-        QString platform = QStringLiteral("Другое");
-        if (device.platform == Device::Platform::Windows)
-            platform = QStringLiteral("Windows");
-        else if (device.platform == Device::Platform::Android)
-            platform = QStringLiteral("Android");
+    result.push_back(QVariantMap{
+        {QStringLiteral("id"), m_currentDevice.id},
+        {QStringLiteral("name"), m_deviceName},
+        {QStringLiteral("platform"), m_currentDevice.platform == Device::Platform::Android
+                ? QStringLiteral("Android") : m_currentDevice.platform == Device::Platform::Windows
+                ? QStringLiteral("Windows") : QStringLiteral("Другое")},
+        {QStringLiteral("current"), true},
+        {QStringLiteral("available"), true},
+        {QStringLiteral("active"), false},
+        {QStringLiteral("state"), QStringLiteral("Текущее устройство · данные доступны offline")},
+        {QStringLiteral("lastSeen"), QStringLiteral("Сейчас")},
+        {QStringLiteral("lastSync"), QStringLiteral("—")},
+        {QStringLiteral("pending"), false},
+        {QStringLiteral("pendingText"), QStringLiteral("Локальные изменения сохраняются автоматически")},
+        {QStringLiteral("revoked"), false},
+    });
+    if (!m_syncNode)
+        return result;
+
+    const QVector<DiscoveredPeer> discovered = m_syncNode->discoveredPeers();
+    const QVector<Device> paired = m_syncNode->pairedDevices();
+    for (const Device &device : paired) {
+        const DiscoveredPeer *onlinePeer = nullptr;
+        for (const DiscoveredPeer &peer : discovered) {
+            if (peer.deviceId == device.id) {
+                onlinePeer = &peer;
+                break;
+            }
+        }
+        const bool available = onlinePeer && !device.revoked;
+        const bool active = m_activeSynchronizations.contains(device.id);
+        const QDateTime lastSeen = onlinePeer ? onlinePeer->lastSeenAt : device.lastSeenAt;
+        QString state = QStringLiteral("Не в сети");
+        if (device.revoked)
+            state = QStringLiteral("Доступ отозван");
+        else if (active)
+            state = QStringLiteral("Передача данных…");
+        else if (available)
+            state = QStringLiteral("В сети");
         result.push_back(QVariantMap{
             {QStringLiteral("id"), device.id},
             {QStringLiteral("name"), device.name},
-            {QStringLiteral("platform"), platform},
-            {QStringLiteral("current"), device.id == m_devices.first().id},
-            {QStringLiteral("available"), false},
-            {QStringLiteral("lastSeen"), device.lastSeenAt.isValid()
-                    ? device.lastSeenAt.toLocalTime().toString(QStringLiteral("d MMM yyyy, HH:mm"))
+            {QStringLiteral("platform"), device.platform == Device::Platform::Android
+                    ? QStringLiteral("Android") : device.platform == Device::Platform::Windows
+                    ? QStringLiteral("Windows") : QStringLiteral("Другое")},
+            {QStringLiteral("current"), false},
+            {QStringLiteral("available"), available},
+            {QStringLiteral("active"), active},
+            {QStringLiteral("state"), state},
+            {QStringLiteral("lastSeen"), lastSeen.isValid()
+                    ? lastSeen.toLocalTime().toString(QStringLiteral("d MMM yyyy, HH:mm"))
                     : QStringLiteral("Никогда")},
             {QStringLiteral("lastSync"), device.lastSyncedAt.isValid()
                     ? device.lastSyncedAt.toLocalTime().toString(QStringLiteral("d MMM yyyy, HH:mm"))
                     : QStringLiteral("Ещё не было")},
             {QStringLiteral("pending"), device.hasPendingChanges},
+            {QStringLiteral("pendingText"), device.hasPendingChanges
+                    ? QStringLiteral("Есть непереданные изменения")
+                    : QStringLiteral("Все известные изменения переданы")},
             {QStringLiteral("revoked"), device.revoked},
         });
     }
     return result;
 }
 
+QVariantList RepositoryAdapter::discoveredDevices() const
+{
+    QVariantList result;
+    if (!m_syncNode)
+        return result;
+    const QVector<DiscoveredPeer> peers = m_syncNode->discoveredPeers();
+    for (const DiscoveredPeer &peer : peers) {
+        const auto paired = m_sqliteRepository ? m_sqliteRepository->synchronizationDevice(peer.deviceId) : std::nullopt;
+        result.push_back(QVariantMap{
+            {QStringLiteral("id"), peer.deviceId},
+            {QStringLiteral("name"), paired ? paired->name : QStringLiteral("Новое устройство %1").arg(peer.deviceId.left(8))},
+            {QStringLiteral("address"), peer.address.toString()},
+            {QStringLiteral("port"), peer.port},
+            {QStringLiteral("fingerprint"), peer.keyFingerprint},
+            {QStringLiteral("pairingAvailable"), peer.pairingAvailable},
+            {QStringLiteral("paired"), paired.has_value()},
+            {QStringLiteral("revoked"), paired && paired->revoked},
+        });
+    }
+    return result;
+}
+
+QVariantList RepositoryAdapter::pairingRequests() const
+{
+    QVariantList result;
+    if (!m_syncNode)
+        return result;
+    const QVector<PairingRequest> requests = m_syncNode->pendingPairingRequests();
+    for (const PairingRequest &request : requests) {
+        result.push_back(QVariantMap{
+            {QStringLiteral("id"), request.deviceId},
+            {QStringLiteral("name"), request.deviceName},
+            {QStringLiteral("address"), request.address.toString()},
+            {QStringLiteral("fingerprint"), request.keyFingerprint},
+            {QStringLiteral("requestedAt"), request.requestedAt.toLocalTime().toString(QStringLiteral("d MMM yyyy, HH:mm"))},
+        });
+    }
+    return result;
+}
+
+QVariantList RepositoryAdapter::conflicts() const
+{
+    QVariantList result;
+    if (!m_sqliteRepository)
+        return result;
+    const QVector<Conflict> values = m_sqliteRepository->conflicts(false);
+    for (const Conflict &value : values)
+        result.push_back(conflictMap(value));
+    return result;
+}
+
+QString RepositoryAdapter::syncStatus() const
+{
+    if (!m_syncNode)
+        return QStringLiteral("Локальный режим");
+    if (!m_syncNode->isRunning())
+        return QStringLiteral("Сеть недоступна · изменения сохраняются на устройстве");
+    if (synchronizing())
+        return m_transferDescription.isEmpty() ? QStringLiteral("Передача данных…") : m_transferDescription;
+    if (!m_pairingCode.isEmpty())
+        return QStringLiteral("Ожидание подтверждения сопряжения");
+    if (m_syncNode->discoveredPeers().isEmpty())
+        return QStringLiteral("Нет доступных устройств · приложение работает offline");
+    return QStringLiteral("Устройства доступны в локальной сети");
+}
+
+bool RepositoryAdapter::networkRunning() const
+{
+    return m_syncNode && m_syncNode->isRunning();
+}
+
 int RepositoryAdapter::unreadNotifications() const
 {
     int result = 0;
-    for (const MockNotification &notification : m_notifications) {
+    for (const Notification &notification : m_notifications) {
         if (!notification.read)
             ++result;
+    }
+    if (m_sqliteRepository) {
+        const QVector<Conflict> unresolved = m_sqliteRepository->conflicts(false);
+        for (const Conflict &conflict : unresolved) {
+            if (!m_readConflictIds.contains(conflict.id))
+                ++result;
+        }
     }
     return result;
 }
@@ -128,14 +281,15 @@ void RepositoryAdapter::setDeviceName(const QString &value)
     }
     if (cleaned == m_deviceName)
         return;
-    m_deviceName = cleaned;
-    if (!m_devices.isEmpty())
-        m_devices[0].name = cleaned;
+    m_deviceName = cleaned.left(120);
+    m_currentDevice.name = m_deviceName;
+    if (m_syncNode)
+        m_syncNode->setLocalDeviceName(m_deviceName);
     QSettings settings;
     settings.setValue(QStringLiteral("device/name"), m_deviceName);
     settings.sync();
     emit settingsChanged();
-    emit mockStateChanged();
+    emit syncStateChanged();
 }
 
 void RepositoryAdapter::setShowCompleted(bool value)
@@ -224,13 +378,22 @@ QString RepositoryAdapter::spaceName(const QString &spaceId) const
     return value ? value->name : QString();
 }
 
-QString RepositoryAdapter::createSpace(const QString &name)
+QString RepositoryAdapter::spaceSyncScope(const QString &spaceId) const
+{
+    const auto value = m_repository->space(spaceId);
+    if (!value)
+        return {};
+    return value->syncScope == Space::SyncScope::LocalOnly
+        ? QStringLiteral("local_only") : QStringLiteral("user_devices");
+}
+
+QString RepositoryAdapter::createSpace(const QString &name, bool localOnly)
 {
     Space space;
     space.id = createId();
     space.name = name.trimmed();
     space.kind = Space::Kind::Category;
-    space.syncScope = Space::SyncScope::UserDevices;
+    space.syncScope = localOnly ? Space::SyncScope::LocalOnly : Space::SyncScope::UserDevices;
     space.createdAt = QDateTime::currentDateTimeUtc();
     QString error;
     if (!apply(m_repository->createSpace(space, &error), error))
@@ -242,6 +405,13 @@ bool RepositoryAdapter::renameSpace(const QString &spaceId, const QString &name)
 {
     QString error;
     return apply(m_repository->renameSpace(spaceId, name, &error), error);
+}
+
+bool RepositoryAdapter::setSpaceSyncScope(const QString &spaceId, bool localOnly)
+{
+    QString error;
+    const Space::SyncScope scope = localOnly ? Space::SyncScope::LocalOnly : Space::SyncScope::UserDevices;
+    return apply(m_repository->setSpaceSyncScope(spaceId, scope, &error), error);
 }
 
 QString RepositoryAdapter::createEntry(
@@ -386,12 +556,135 @@ bool RepositoryAdapter::removeAttachment(const QString &entryId, const QString &
     return apply(m_sqliteRepository->removeAttachment(entryId, sha256, &error), error);
 }
 
+QVariantMap RepositoryAdapter::conflict(const QString &conflictId) const
+{
+    if (!m_sqliteRepository)
+        return {};
+    const auto value = m_sqliteRepository->conflict(conflictId);
+    return value ? conflictMap(*value) : QVariantMap();
+}
+
+QVariantMap RepositoryAdapter::conflictMap(const Conflict &conflict) const
+{
+    static const QHash<QString, QString> fieldLabels{
+        {QStringLiteral("text"), QStringLiteral("Текст записи")},
+        {QStringLiteral("description"), QStringLiteral("Описание")},
+        {QStringLiteral("date"), QStringLiteral("Дата")},
+        {QStringLiteral("position"), QStringLiteral("Позиция")},
+        {QStringLiteral("parent_id"), QStringLiteral("Родительская запись")},
+        {QStringLiteral("completed_at"), QStringLiteral("Выполнение")},
+        {QStringLiteral("deleted_at"), QStringLiteral("Удаление записи")},
+        {QStringLiteral("name"), QStringLiteral("Название пространства")},
+        {QStringLiteral("sync_scope"), QStringLiteral("Режим синхронизации")},
+    };
+    const QString fieldLabel = conflict.field.startsWith(QStringLiteral("attachment:"))
+        ? QStringLiteral("Изображение") : fieldLabels.value(conflict.field, conflict.field);
+    const auto entryValue = m_repository->entry(conflict.entityId);
+    const auto spaceValue = m_repository->space(conflict.spaceId);
+    QVariantList versions;
+    for (const QString &operationId : conflict.operationIds) {
+        const auto operation = m_sqliteRepository->operation(operationId);
+        if (!operation)
+            continue;
+        Operation valueOperation = *operation;
+        QSet<Id> visited;
+        while (valueOperation.type == QStringLiteral("conflict.resolve") && !visited.contains(valueOperation.opId)) {
+            visited.insert(valueOperation.opId);
+            const auto selected = m_sqliteRepository->operation(
+                valueOperation.payload.value(QStringLiteral("selected_op_id")).toString());
+            if (!selected)
+                break;
+            valueOperation = *selected;
+        }
+        const QJsonValue value = CausalMerge::mutationValue(valueOperation);
+        QString valueText;
+        if (conflict.field == QStringLiteral("deleted_at"))
+            valueText = value.isNull() ? QStringLiteral("Восстановить запись") : QStringLiteral("Удалить запись");
+        else if (conflict.field == QStringLiteral("completed_at"))
+            valueText = value.isNull() ? QStringLiteral("Не выполнено") : QStringLiteral("Выполнено");
+        else if (value.isNull() || value.isUndefined())
+            valueText = conflict.field == QStringLiteral("description") ? QStringLiteral("Без описания") : QStringLiteral("Пусто");
+        else if (value.isObject()) {
+            const QJsonObject object = value.toObject();
+            const QString displayName = object.value(QStringLiteral("display_name")).toString();
+            const QString sha256 = object.value(QStringLiteral("sha256")).toString();
+            valueText = !displayName.isEmpty() ? displayName
+                : !sha256.isEmpty() ? QStringLiteral("Изображение %1…").arg(sha256.left(12))
+                : QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+        } else if (value.isDouble())
+            valueText = QString::number(value.toDouble());
+        else
+            valueText = value.toVariant().toString();
+        versions.push_back(QVariantMap{
+            {QStringLiteral("operationId"), operation->opId},
+            {QStringLiteral("deviceId"), operation->deviceId},
+            {QStringLiteral("deviceName"), deviceDisplayName(operation->deviceId)},
+            {QStringLiteral("createdAt"), operation->createdAt.toLocalTime().toString(QStringLiteral("d MMM yyyy, HH:mm:ss"))},
+            {QStringLiteral("value"), value.toVariant()},
+            {QStringLiteral("valueText"), valueText},
+        });
+    }
+    return {
+        {QStringLiteral("id"), conflict.id},
+        {QStringLiteral("spaceId"), conflict.spaceId},
+        {QStringLiteral("spaceName"), spaceValue ? spaceValue->name : QStringLiteral("Пространство")},
+        {QStringLiteral("entryId"), conflict.entityId},
+        {QStringLiteral("entryTitle"), entryValue ? entryValue->text : QStringLiteral("Запись %1…").arg(conflict.entityId.left(8))},
+        {QStringLiteral("field"), conflict.field},
+        {QStringLiteral("fieldLabel"), fieldLabel},
+        {QStringLiteral("createdAt"), conflict.createdAt.toLocalTime().toString(QStringLiteral("d MMM yyyy, HH:mm"))},
+        {QStringLiteral("versions"), versions},
+    };
+}
+
+QVariantMap RepositoryAdapter::notificationMap(const Notification &notification) const
+{
+    return {
+        {QStringLiteral("id"), notification.id},
+        {QStringLiteral("title"), notification.title},
+        {QStringLiteral("text"), notification.text},
+        {QStringLiteral("kind"), notification.kind},
+        {QStringLiteral("targetId"), notification.targetId},
+        {QStringLiteral("read"), notification.read},
+        {QStringLiteral("createdAt"), notification.createdAt.toLocalTime().toString(QStringLiteral("d MMM yyyy, HH:mm"))},
+    };
+}
+
+QString RepositoryAdapter::deviceDisplayName(const Id &deviceId) const
+{
+    if (deviceId == m_currentDevice.id)
+        return m_deviceName;
+    if (m_sqliteRepository) {
+        const auto device = m_sqliteRepository->synchronizationDevice(deviceId);
+        if (device)
+            return device->name;
+    }
+    return QStringLiteral("Устройство %1…").arg(deviceId.left(8));
+}
+
+bool RepositoryAdapter::resolveConflict(const QString &conflictId, const QString &selectedOperationId)
+{
+    if (!m_sqliteRepository)
+        return apply(false, QStringLiteral("Конфликты доступны с локальным хранилищем SQLite."));
+    QString error;
+    return apply(m_sqliteRepository->resolveConflict(conflictId, selectedOperationId, &error), error);
+}
+
 void RepositoryAdapter::markNotificationRead(const QString &notificationId)
 {
-    for (MockNotification &notification : m_notifications) {
+    if (notificationId.startsWith(QStringLiteral("conflict:"))) {
+        const QString conflictId = notificationId.mid(QStringLiteral("conflict:").size());
+        if (!m_readConflictIds.contains(conflictId)) {
+            m_readConflictIds.insert(conflictId);
+            saveReadConflicts();
+            emit syncStateChanged();
+        }
+        return;
+    }
+    for (Notification &notification : m_notifications) {
         if (notification.id == notificationId && !notification.read) {
             notification.read = true;
-            emit mockStateChanged();
+            emit syncStateChanged();
             return;
         }
     }
@@ -399,31 +692,313 @@ void RepositoryAdapter::markNotificationRead(const QString &notificationId)
 
 void RepositoryAdapter::markAllNotificationsRead()
 {
-    bool changed = false;
-    for (MockNotification &notification : m_notifications) {
-        if (!notification.read) {
-            notification.read = true;
-            changed = true;
-        }
+    for (Notification &notification : m_notifications)
+        notification.read = true;
+    if (m_sqliteRepository) {
+        const QVector<Conflict> unresolved = m_sqliteRepository->conflicts(false);
+        for (const Conflict &conflict : unresolved)
+            m_readConflictIds.insert(conflict.id);
+        saveReadConflicts();
     }
-    if (changed)
-        emit mockStateChanged();
+    emit syncStateChanged();
+}
+
+void RepositoryAdapter::saveReadConflicts() const
+{
+    QStringList ids;
+    ids.reserve(m_readConflictIds.size());
+    for (const QString &id : m_readConflictIds)
+        ids.push_back(id);
+    QSettings settings;
+    settings.setValue(QStringLiteral("notifications/read_conflicts"), ids);
+    settings.sync();
+}
+
+bool RepositoryAdapter::beginPairing()
+{
+    if (!m_syncNode)
+        return apply(false, QStringLiteral("Сопряжение доступно при активной синхронизации."));
+    QString error;
+    const QString code = m_syncNode->beginPairing(&error);
+    if (code.isEmpty())
+        return apply(false, error);
+    m_pairingCode = code;
+    emit syncStateChanged();
+    return apply(true, {});
+}
+
+void RepositoryAdapter::cancelPairing()
+{
+    if (m_syncNode)
+        m_syncNode->cancelPairing();
+    m_pairingCode.clear();
+    emit syncStateChanged();
+}
+
+bool RepositoryAdapter::requestPairing(const QString &deviceId, const QString &code)
+{
+    if (!m_syncNode)
+        return apply(false, QStringLiteral("Сопряжение доступно при активной синхронизации."));
+    const QVector<DiscoveredPeer> peers = m_syncNode->discoveredPeers();
+    for (const DiscoveredPeer &peer : peers) {
+        if (peer.deviceId != deviceId)
+            continue;
+        QString error;
+        return apply(m_syncNode->requestPairing(peer, code.trimmed(), &error), error);
+    }
+    return apply(false, QStringLiteral("Устройство больше не доступно в локальной сети."));
+}
+
+bool RepositoryAdapter::confirmPairing(const QString &deviceId, bool accepted)
+{
+    if (!m_syncNode)
+        return apply(false, QStringLiteral("Сопряжение доступно при активной синхронизации."));
+    QString error;
+    const bool success = m_syncNode->confirmPairing(deviceId, accepted, &error);
+    refreshPairingRequests();
+    return apply(success, error);
+}
+
+bool RepositoryAdapter::startNetwork()
+{
+    if (!m_syncNode)
+        return apply(false, QStringLiteral("LAN-синхронизация недоступна."));
+    QString error;
+    if (!m_syncNode->start({}, &error)) {
+        addNotification(QStringLiteral("error"), QStringLiteral("Сетевая синхронизация недоступна"),
+            QStringLiteral("Локальные данные доступны. Проверьте поддержку TLS и доступ к локальной сети.\n%1").arg(error));
+        return apply(false, error);
+    }
+    emit syncStateChanged();
+    if (m_automaticSyncEnabled)
+        scheduleAutomaticSync();
+    return apply(true, {});
+}
+
+bool RepositoryAdapter::startSynchronization(const Id &deviceId, bool automatic)
+{
+    if (!m_syncNode)
+        return automatic ? false : apply(false, QStringLiteral("Синхронизация недоступна."));
+    if (m_activeSynchronizations.contains(deviceId))
+        return true;
+    const QVector<DiscoveredPeer> peers = m_syncNode->discoveredPeers();
+    for (const DiscoveredPeer &peer : peers) {
+        if (peer.deviceId != deviceId)
+            continue;
+        QString error;
+        if (!m_syncNode->synchronizeWith(peer, &error))
+            return automatic ? false : apply(false, error);
+        m_activeSynchronizations.insert(deviceId);
+        m_transferDescription.clear();
+        emit syncStateChanged();
+        return true;
+    }
+    return automatic ? false : apply(false, QStringLiteral("Устройство сейчас не в сети. Изменения сохранены локально."));
+}
+
+bool RepositoryAdapter::synchronizeDevice(const QString &deviceId)
+{
+    return startSynchronization(deviceId, false);
+}
+
+bool RepositoryAdapter::synchronizeAll()
+{
+    if (!m_syncNode)
+        return apply(false, QStringLiteral("Синхронизация недоступна."));
+    bool started = false;
+    const QVector<DiscoveredPeer> peers = m_syncNode->discoveredPeers();
+    for (const DiscoveredPeer &peer : peers) {
+        const auto device = m_sqliteRepository->synchronizationDevice(peer.deviceId);
+        if (device && !device->revoked)
+            started = startSynchronization(peer.deviceId, false) || started;
+    }
+    if (!started)
+        return apply(false, QStringLiteral("Нет доступных сопряжённых устройств. Изменения сохранены локально."));
+    return apply(true, {});
 }
 
 bool RepositoryAdapter::renameDevice(const QString &deviceId, const QString &name)
 {
-    if (m_devices.isEmpty() || deviceId != m_devices.first().id)
+    if (deviceId == m_currentDevice.id) {
+        if (name.trimmed().isEmpty())
+            return apply(false, QStringLiteral("Название устройства не должно быть пустым."));
+        setDeviceName(name);
+        return apply(true, {});
+    }
+    if (!m_syncNode)
         return apply(false, QStringLiteral("Сопряжённые устройства появятся после подключения синхронизации."));
-    if (name.trimmed().isEmpty())
-        return apply(false, QStringLiteral("Название устройства не должно быть пустым."));
-    setDeviceName(name);
-    return apply(true, {});
+    QString error;
+    return apply(m_syncNode->renameDevice(deviceId, name, &error), error);
 }
 
 bool RepositoryAdapter::revokeDevice(const QString &deviceId)
 {
-    Q_UNUSED(deviceId)
-    return apply(false, QStringLiteral("Отзыв устройств будет доступен после подключения синхронизации."));
+    if (deviceId == m_currentDevice.id)
+        return apply(false, QStringLiteral("Текущее устройство нельзя отозвать из синхронизации."));
+    if (!m_syncNode)
+        return apply(false, QStringLiteral("Отзыв устройств доступен после подключения синхронизации."));
+    QString error;
+    return apply(m_syncNode->revokeDevice(deviceId, &error), error);
+}
+
+void RepositoryAdapter::configureSync(bool automaticSync)
+{
+    m_automaticSyncEnabled = automaticSync;
+    m_autoSyncTimer.setSingleShot(true);
+    connect(&m_autoSyncTimer, &QTimer::timeout, this, &RepositoryAdapter::runAutomaticSync);
+    m_activeSyncTimer.setInterval(60000);
+    connect(&m_activeSyncTimer, &QTimer::timeout, this, &RepositoryAdapter::scheduleAutomaticSync);
+    if (!m_syncNode)
+        return;
+
+    connect(m_syncNode, &LanSyncNode::discoveredPeersChanged, this, [this] {
+        refreshSyncState();
+        scheduleAutomaticSync();
+    });
+    connect(m_syncNode, &LanSyncNode::pairedDevicesChanged, this, [this] {
+        refreshSyncState();
+        scheduleAutomaticSync();
+    });
+    connect(m_syncNode, &LanSyncNode::pairingRequestsChanged,
+        this, &RepositoryAdapter::refreshPairingRequests);
+    connect(m_syncNode, &LanSyncNode::pairingFinished, this,
+        [this](const QString &deviceId, const QString &errorMessage) {
+            m_pairingCode = m_syncNode->pairingCode();
+            if (errorMessage.isEmpty()) {
+                addNotification(QStringLiteral("pairing"), QStringLiteral("Устройство сопряжено"),
+                    QStringLiteral("%1 теперь может обмениваться изменениями в локальной сети.")
+                        .arg(deviceDisplayName(deviceId)), deviceId);
+                m_lastAutoSyncAttempt = QDateTime();
+                scheduleAutomaticSync();
+            } else {
+                addNotification(QStringLiteral("error"), QStringLiteral("Ошибка сопряжения"),
+                    QStringLiteral("Проверьте код и повторите попытку.\n%1").arg(errorMessage), deviceId);
+            }
+            emit syncStateChanged();
+        });
+    connect(m_syncNode, &LanSyncNode::synchronizationStarted, this, [this](const QString &deviceId) {
+        m_activeSynchronizations.insert(deviceId);
+        emit syncStateChanged();
+    });
+    connect(m_syncNode, &LanSyncNode::synchronizationFinished, this,
+        [this](const QString &deviceId, const QString &errorMessage) {
+            m_activeSynchronizations.remove(deviceId);
+            m_transferDescription.clear();
+            bumpRevision();
+            if (!errorMessage.isEmpty()) {
+                addNotification(QStringLiteral("error"), QStringLiteral("Ошибка синхронизации"),
+                    QStringLiteral("%1: %2").arg(deviceDisplayName(deviceId), errorMessage), deviceId);
+            } else {
+                const QVector<Device> paired = m_syncNode->pairedDevices();
+                const bool hasPending = std::any_of(paired.cbegin(), paired.cend(), [](const Device &device) {
+                    return !device.revoked && device.hasPendingChanges;
+                });
+                if (hasPending)
+                    scheduleAutomaticSync();
+            }
+            emit syncStateChanged();
+        });
+    connect(m_syncNode, &LanSyncNode::blobTransferProgress, this,
+        [this](const QString &, qint64 receivedBytes, qint64 totalBytes) {
+            if (totalBytes <= 0)
+                return;
+            m_transferDescription = QStringLiteral("Передача изображения: %1 / %2 МБ")
+                .arg(receivedBytes / 1048576.0, 0, 'f', 1)
+                .arg(totalBytes / 1048576.0, 0, 'f', 1);
+            if (receivedBytes == totalBytes)
+                bumpRevision();
+            emit syncStateChanged();
+        });
+
+    if (auto *application = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
+        m_applicationActive = application->applicationState() == Qt::ApplicationActive;
+        connect(application, &QGuiApplication::applicationStateChanged, this,
+            [this](Qt::ApplicationState state) {
+                m_applicationActive = state == Qt::ApplicationActive;
+                if (m_applicationActive)
+                    scheduleAutomaticSync();
+                else
+                    m_autoSyncTimer.stop();
+            });
+    }
+    if (automaticSync) {
+        m_activeSyncTimer.start();
+        scheduleAutomaticSync();
+    }
+}
+
+void RepositoryAdapter::refreshSyncState()
+{
+    emit syncStateChanged();
+}
+
+void RepositoryAdapter::refreshPairingRequests()
+{
+    if (!m_syncNode)
+        return;
+    m_pairingCode = m_syncNode->pairingCode();
+    QSet<QString> currentRequests;
+    const QVector<PairingRequest> requests = m_syncNode->pendingPairingRequests();
+    for (const PairingRequest &request : requests) {
+        currentRequests.insert(request.deviceId);
+        if (m_knownPairingRequests.contains(request.deviceId))
+            continue;
+        addNotification(QStringLiteral("pairing"), QStringLiteral("Запрос на сопряжение"),
+            QStringLiteral("%1 (%2) просит подтверждение на экране «Устройства».")
+                .arg(request.deviceName, request.address.toString()), request.deviceId);
+    }
+    m_knownPairingRequests = currentRequests;
+    emit syncStateChanged();
+}
+
+void RepositoryAdapter::addNotification(
+    const QString &kind, const QString &title, const QString &text, const QString &targetId)
+{
+    Notification notification;
+    notification.id = createId();
+    notification.kind = kind;
+    notification.title = title;
+    notification.text = text;
+    notification.targetId = targetId;
+    notification.createdAt = QDateTime::currentDateTimeUtc();
+    m_notifications.push_back(notification);
+    if (m_notifications.size() > 100)
+        m_notifications.removeFirst();
+    emit syncStateChanged();
+}
+
+void RepositoryAdapter::scheduleAutomaticSync()
+{
+    if (!m_automaticSyncEnabled || !m_syncNode || !m_applicationActive || !m_syncNode->isRunning())
+        return;
+    m_autoSyncTimer.start(1500);
+}
+
+void RepositoryAdapter::runAutomaticSync()
+{
+    if (!m_syncNode || !m_applicationActive || !m_syncNode->isRunning() || synchronizing())
+        return;
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    if (m_lastAutoSyncAttempt.isValid()) {
+        const qint64 remaining = 15000 - m_lastAutoSyncAttempt.msecsTo(now);
+        if (remaining > 0) {
+            m_autoSyncTimer.start(static_cast<int>(remaining));
+            return;
+        }
+    }
+
+    QVector<Id> candidates;
+    const QVector<DiscoveredPeer> peers = m_syncNode->discoveredPeers();
+    for (const DiscoveredPeer &peer : peers) {
+        const auto device = m_sqliteRepository->synchronizationDevice(peer.deviceId);
+        if (device && !device->revoked && !m_activeSynchronizations.contains(peer.deviceId))
+            candidates.push_back(peer.deviceId);
+    }
+    if (candidates.isEmpty())
+        return;
+    m_lastAutoSyncAttempt = now;
+    for (const Id &deviceId : candidates)
+        (void)startSynchronization(deviceId, true);
 }
 
 QVariantMap RepositoryAdapter::entryMap(const Entry &entry)

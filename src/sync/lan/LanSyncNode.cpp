@@ -185,6 +185,7 @@ struct LanSyncNode::Session
     QHash<QString, QString> outgoingBlobPaths;
     bool blobsCompleteSent = false;
     bool peerBlobsComplete = false;
+    Operation::CausalState synchronizedSequences;
 
     [[nodiscard]] bool isPairing() const
     {
@@ -264,7 +265,7 @@ struct LanSyncNode::Session
             {QStringLiteral("protocol_version"), 1},
             {QStringLiteral("device_id"), node->m_repository.deviceId()},
             {QStringLiteral("author_id"), node->m_repository.authorId()},
-            {QStringLiteral("device_name"), deviceName()},
+            {QStringLiteral("device_name"), node->m_localDeviceName},
             {QStringLiteral("platform"), devicePlatform() == Device::Platform::Windows
                     ? QStringLiteral("windows") : devicePlatform() == Device::Platform::Android
                     ? QStringLiteral("android") : QStringLiteral("other")},
@@ -502,9 +503,23 @@ struct LanSyncNode::Session
                 QStringLiteral("The device is not a trusted member of this user profile."), false, true);
             return;
         }
+        Device presence;
+        presence.id = helloId;
+        presence.ownerId = node->m_repository.authorId();
+        presence.name = hello.value(QStringLiteral("device_name")).toString().trimmed().left(120);
+        const QString peerPlatform = hello.value(QStringLiteral("platform")).toString();
+        presence.platform = peerPlatform == QStringLiteral("windows") ? Device::Platform::Windows
+            : peerPlatform == QStringLiteral("android") ? Device::Platform::Android : Device::Platform::Other;
+        QString presenceError;
+        if (!node->m_repository.updateSynchronizationDevicePresence(presence, &presenceError)) {
+            sendError(QStringLiteral("device_state"), presenceError, true, true);
+            return;
+        }
         peerId = helloId;
         peerKey = expectedKey;
         helloReceived = true;
+        emit node->pairedDevicesChanged();
+        emit node->synchronizationStarted(peerId);
         if (mode == Mode::SyncServer)
             sendHello();
         sendState();
@@ -566,6 +581,7 @@ struct LanSyncNode::Session
             return;
         }
         operationsCompleteSent = true;
+        synchronizedSequences = node->m_repository.receivedSequences();
         sendFrame(QJsonObject{
             {QStringLiteral("type"), QStringLiteral("SYNC_COMPLETE")},
             {QStringLiteral("phase"), QStringLiteral("operations")},
@@ -835,7 +851,7 @@ struct LanSyncNode::Session
         }
         if (peerBlobsComplete && blobsCompleteSent && !completed) {
             QString error;
-            node->m_repository.markDeviceSynchronized(peerId, &error);
+            node->m_repository.markDeviceSynchronized(peerId, synchronizedSequences, &error);
             completed = true;
             closingSuccessfully = true;
             emit node->synchronizationFinished(peerId, error);
@@ -879,6 +895,7 @@ struct LanSyncNode::Session
 LanSyncNode::LanSyncNode(SqliteRepository &repository, QObject *parent)
     : QObject(parent)
     , m_repository(repository)
+    , m_localDeviceName(deviceName())
 {
 }
 
@@ -988,6 +1005,12 @@ quint16 LanSyncNode::listeningPort() const
 QString LanSyncNode::keyFingerprint() const
 {
     return m_identity.fingerprint();
+}
+
+void LanSyncNode::setLocalDeviceName(const QString &name)
+{
+    const QString cleaned = name.trimmed().left(120);
+    m_localDeviceName = cleaned.isEmpty() ? deviceName() : cleaned;
 }
 
 QVector<DiscoveredPeer> LanSyncNode::discoveredPeers() const
@@ -1154,7 +1177,7 @@ bool LanSyncNode::confirmPairing(const Id &deviceId, bool accepted, QString *err
             {QStringLiteral("mode"), QStringLiteral("pair_accept")},
             {QStringLiteral("device_id"), m_repository.deviceId()},
             {QStringLiteral("author_id"), m_repository.authorId()},
-            {QStringLiteral("device_name"), deviceName()},
+            {QStringLiteral("device_name"), m_localDeviceName},
             {QStringLiteral("platform"), devicePlatform() == Device::Platform::Windows
                     ? QStringLiteral("windows") : devicePlatform() == Device::Platform::Android
                     ? QStringLiteral("android") : QStringLiteral("other")},
@@ -1205,6 +1228,14 @@ bool LanSyncNode::synchronizeWith(const DiscoveredPeer &peer, QString *errorMess
     session->configure();
     m_sessions.push_back(session);
     session->socket->connectToHostEncrypted(peer.address.toString(), peer.port);
+    return accept(errorMessage);
+}
+
+bool LanSyncNode::renameDevice(const Id &deviceId, const QString &name, QString *errorMessage)
+{
+    if (!m_repository.renameSynchronizationDevice(deviceId, name, errorMessage))
+        return false;
+    emit pairedDevicesChanged();
     return accept(errorMessage);
 }
 

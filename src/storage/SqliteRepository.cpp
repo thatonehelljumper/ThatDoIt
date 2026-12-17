@@ -21,7 +21,7 @@
 namespace ThatDoIt {
 namespace {
 
-constexpr int CurrentDatabaseVersion = 4;
+constexpr int CurrentDatabaseVersion = 5;
 const auto EntryColumns = QStringLiteral(
     "id, space_id, parent_id, kind, text, description, date, time, "
     "position, completed_at, created_at, deleted_at");
@@ -564,6 +564,17 @@ bool SqliteRepository::migrate(QString *errorMessage)
             return false;
         }
         currentVersion = 4;
+    }
+
+    if (currentVersion < 5) {
+        if (!executeSql(m_db, QStringLiteral(
+                "ALTER TABLE sync_devices ADD COLUMN synchronized_state TEXT NOT NULL DEFAULT '{}'"), errorMessage)
+            || !executeSql(m_db,
+                QStringLiteral("INSERT INTO schema_migrations(version, applied_at) VALUES(5, ?)"),
+                {dateTimeToDb(utcNow())}, errorMessage)) {
+            return false;
+        }
+        currentVersion = 5;
     }
 
     m_schemaVersion = currentVersion;
@@ -1675,6 +1686,27 @@ QList<Id> SqliteRepository::sharedSpaceIds() const
     return result;
 }
 
+bool SqliteRepository::hasPendingSharedChanges(const Operation::CausalState &synchronizedSequences) const
+{
+    if (!isOpen())
+        return false;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    if (!query.exec(QStringLiteral(
+            "SELECT o.device_id, o.sequence FROM operations o "
+            "JOIN spaces s ON s.id = o.space_id "
+            "WHERE s.sync_scope = 'user_devices' ORDER BY o.device_id, o.sequence"))) {
+        return false;
+    }
+    while (query.next()) {
+        const Id deviceId = query.value(0).toString();
+        const Operation::Sequence sequence = query.value(1).toULongLong();
+        if (sequence > synchronizedSequences.value(deviceId, 0))
+            return true;
+    }
+    return false;
+}
+
 QVector<Device> SqliteRepository::synchronizationDevices() const
 {
     QVector<Device> result;
@@ -1683,7 +1715,7 @@ QVector<Device> SqliteRepository::synchronizationDevices() const
     QSqlQuery query(m_db);
     query.setForwardOnly(true);
     if (!query.exec(QStringLiteral(
-            "SELECT device_id, owner_id, name, platform, revoked, last_seen_at, last_synced_at "
+            "SELECT device_id, owner_id, name, platform, revoked, last_seen_at, last_synced_at, synchronized_state "
             "FROM sync_devices ORDER BY name COLLATE NOCASE, device_id"))) {
         return result;
     }
@@ -1700,7 +1732,8 @@ QVector<Device> SqliteRepository::synchronizationDevices() const
         device.revoked = query.value(4).toInt() != 0;
         device.lastSeenAt = dateTimeFromDb(query.value(5).toString());
         device.lastSyncedAt = dateTimeFromDb(query.value(6).toString());
-        device.hasPendingChanges = false;
+        const Operation::CausalState synchronizedSequences = causalStateFromJson(jsonFromDb(query.value(7).toString()));
+        device.hasPendingChanges = !device.revoked && hasPendingSharedChanges(synchronizedSequences);
         result.push_back(device);
     }
     return result;
@@ -1751,6 +1784,50 @@ bool SqliteRepository::trustDevice(const Device &device, const QByteArray &key, 
         {device.id, device.ownerId, device.name, platform, key, dateTimeToDb(utcNow())}, errorMessage);
 }
 
+bool SqliteRepository::renameSynchronizationDevice(
+    const Id &deviceId, const QString &name, QString *errorMessage)
+{
+    if (!isOpen())
+        return reject(errorMessage, QStringLiteral("Repository is not open."));
+    const QString cleaned = name.trimmed();
+    if (cleaned.isEmpty())
+        return reject(errorMessage, QStringLiteral("Device name must not be empty."));
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral("UPDATE sync_devices SET name = ? WHERE device_id = ?"));
+    query.addBindValue(cleaned.left(120));
+    query.addBindValue(deviceId);
+    if (!query.exec())
+        return reject(errorMessage, queryError(query, QStringLiteral("Cannot rename the paired device.")));
+    if (query.numRowsAffected() == 0)
+        return reject(errorMessage, QStringLiteral("The device is not paired."));
+    return accept(errorMessage);
+}
+
+bool SqliteRepository::updateSynchronizationDevicePresence(const Device &device, QString *errorMessage)
+{
+    if (!isOpen())
+        return reject(errorMessage, QStringLiteral("Repository is not open."));
+    if (device.name.trimmed().isEmpty())
+        return reject(errorMessage, QStringLiteral("Device name must not be empty."));
+    const QString platform = device.platform == Device::Platform::Windows ? QStringLiteral("windows")
+        : device.platform == Device::Platform::Android ? QStringLiteral("android")
+        : device.platform == Device::Platform::Other ? QStringLiteral("other")
+        : QStringLiteral("unknown");
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral(
+        "UPDATE sync_devices SET platform = ?, last_seen_at = ? "
+        "WHERE device_id = ? AND owner_id = ? AND revoked = 0"));
+    query.addBindValue(platform);
+    query.addBindValue(dateTimeToDb(utcNow()));
+    query.addBindValue(device.id);
+    query.addBindValue(device.ownerId);
+    if (!query.exec())
+        return reject(errorMessage, queryError(query, QStringLiteral("Cannot update the paired device presence.")));
+    if (query.numRowsAffected() == 0)
+        return reject(errorMessage, QStringLiteral("The device is not an active paired device."));
+    return accept(errorMessage);
+}
+
 bool SqliteRepository::revokeDevice(const Id &deviceId, QString *errorMessage)
 {
     if (!isOpen())
@@ -1767,11 +1844,26 @@ bool SqliteRepository::revokeDevice(const Id &deviceId, QString *errorMessage)
 
 bool SqliteRepository::markDeviceSynchronized(const Id &deviceId, QString *errorMessage)
 {
+    return markDeviceSynchronized(deviceId, receivedSequences(), errorMessage);
+}
+
+bool SqliteRepository::markDeviceSynchronized(
+    const Id &deviceId, const Operation::CausalState &synchronizedSequences, QString *errorMessage)
+{
     const QString now = dateTimeToDb(utcNow());
-    return executeSql(m_db, QStringLiteral(
-            "UPDATE sync_devices SET last_seen_at = ?, last_synced_at = ? "
-            "WHERE device_id = ? AND revoked = 0"),
-        {now, now, deviceId}, errorMessage);
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral(
+        "UPDATE sync_devices SET last_seen_at = ?, last_synced_at = ?, synchronized_state = ? "
+        "WHERE device_id = ? AND revoked = 0"));
+    query.addBindValue(now);
+    query.addBindValue(now);
+    query.addBindValue(jsonToDb(causalStateToJson(synchronizedSequences)));
+    query.addBindValue(deviceId);
+    if (!query.exec())
+        return reject(errorMessage, queryError(query, QStringLiteral("Cannot save device synchronization progress.")));
+    if (query.numRowsAffected() == 0)
+        return reject(errorMessage, QStringLiteral("The device is not an active paired device."));
+    return accept(errorMessage);
 }
 
 bool SqliteRepository::adoptAuthorForPairing(const Id &authorId, QString *errorMessage)

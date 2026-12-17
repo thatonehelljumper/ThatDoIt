@@ -14,6 +14,8 @@ target_include_directories(thatdoit_ui PUBLIC
 target_link_libraries(thatdoit_ui PUBLIC
     ThatDoIt::Core
     ThatDoIt::Storage
+    ThatDoIt::LanSync
     ThatDoIt::Platform
     Qt6::Core
+    Qt6::Gui
 )

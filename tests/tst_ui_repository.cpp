@@ -1,4 +1,5 @@
 #include "storage/SqliteRepository.h"
+#include "sync/lan/LanSyncNode.h"
 #include "ui/MockAppRepository.h"
 #include "ui/RepositoryAdapter.h"
 
@@ -7,6 +8,7 @@
 #include <QFileInfo>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QUdpSocket>
 #include <QtTest>
 #include <memory>
 
@@ -27,6 +29,68 @@ public:
 private:
     QString m_path;
 };
+
+struct NetworkNode
+{
+    NetworkNode()
+    {
+        repository = std::make_unique<SqliteRepository>(
+            std::make_unique<TemporaryPaths>(directory.path()), StorageIdentity{createId(), createId()});
+    }
+
+    bool open()
+    {
+        return directory.isValid() && repository->open(&error);
+    }
+
+    bool start(quint16 discoveryPort)
+    {
+        network = std::make_unique<LanSyncNode>(*repository);
+        LanSyncConfig config;
+        config.discoveryPort = discoveryPort;
+        return network->start(config, &error);
+    }
+
+    void createAdapter(bool automaticSync = false)
+    {
+        adapter = std::make_unique<RepositoryAdapter>(
+            repository.get(), QStringLiteral("test"), network.get(), nullptr, automaticSync);
+    }
+
+    [[nodiscard]] Id id() const { return repository->deviceId(); }
+
+    QTemporaryDir directory;
+    std::unique_ptr<SqliteRepository> repository;
+    std::unique_ptr<LanSyncNode> network;
+    std::unique_ptr<RepositoryAdapter> adapter;
+    QString error;
+};
+
+void pairThroughAdapters(NetworkNode &trusted, NetworkNode &joining)
+{
+    QVERIFY2(trusted.adapter->beginPairing(), qPrintable(trusted.adapter->lastError()));
+    QTRY_VERIFY_WITH_TIMEOUT(!joining.network->discoveredPeers().isEmpty(), 15000);
+    QVERIFY2(joining.adapter->requestPairing(trusted.id(), trusted.adapter->pairingCode()),
+        qPrintable(joining.adapter->lastError()));
+    QTRY_VERIFY_WITH_TIMEOUT(trusted.network->pendingPairingRequests().size() == 1, 15000);
+    QVERIFY2(trusted.adapter->confirmPairing(joining.id(), true), qPrintable(trusted.adapter->lastError()));
+    QTRY_VERIFY_WITH_TIMEOUT(!joining.repository->trustedDeviceCertificate(trusted.id()).isEmpty(), 15000);
+    QVERIFY(!trusted.repository->trustedDeviceCertificate(joining.id()).isEmpty());
+    QCOMPARE(joining.repository->authorId(), trusted.repository->authorId());
+}
+
+void synchronizeThroughAdapter(NetworkNode &first, NetworkNode &second)
+{
+    QSignalSpy firstFinished(first.network.get(), &LanSyncNode::synchronizationFinished);
+    QSignalSpy secondFinished(second.network.get(), &LanSyncNode::synchronizationFinished);
+    QVERIFY2(first.adapter->synchronizeDevice(second.id()), qPrintable(first.adapter->lastError()));
+    QTRY_VERIFY_WITH_TIMEOUT(!firstFinished.isEmpty(), 20000);
+    QTRY_VERIFY_WITH_TIMEOUT(!secondFinished.isEmpty(), 20000);
+    QVERIFY2(firstFinished.front().at(1).toString().isEmpty(),
+        qPrintable(firstFinished.front().at(1).toString()));
+    QVERIFY2(secondFinished.front().at(1).toString().isEmpty(),
+        qPrintable(secondFinished.front().at(1).toString()));
+}
 
 } // namespace
 
@@ -343,6 +407,131 @@ private slots:
                 adapter.attachments(taskId).first().toMap().value(QStringLiteral("sha256")).toString()));
             QVERIFY(adapter.attachments(taskId).isEmpty());
         }
+    }
+
+    void adapterIntegratesPairingConflictResolutionAndRevoke()
+    {
+        NetworkNode first;
+        NetworkNode second;
+        QVERIFY(first.open());
+        QVERIFY(second.open());
+        QUdpSocket reservation;
+        QVERIFY(reservation.bind(QHostAddress::LocalHost, 0));
+        const quint16 discoveryPort = reservation.localPort();
+        reservation.close();
+        QVERIFY2(first.start(discoveryPort), qPrintable(first.error));
+        QVERIFY2(second.start(discoveryPort), qPrintable(second.error));
+        first.createAdapter();
+        second.createAdapter();
+        pairThroughAdapters(first, second);
+
+        QCOMPARE(first.adapter->devices().size(), 2);
+        QCOMPARE(second.adapter->devices().size(), 2);
+        QVERIFY(first.adapter->devices().first().toMap().value(QStringLiteral("current")).toBool());
+        QVERIFY(first.adapter->renameDevice(second.id(), QStringLiteral("Телефон")));
+        QCOMPARE(first.repository->synchronizationDevice(second.id())->name, QStringLiteral("Телефон"));
+        QVERIFY(first.adapter->renameDevice(first.id(), QStringLiteral("Основной ПК")));
+        QCOMPARE(first.network->localDeviceName(), QStringLiteral("Основной ПК"));
+
+        const QString localSpaceId = first.adapter->createSpace(QStringLiteral("Личное"), true);
+        QVERIFY(!localSpaceId.isEmpty());
+        const QString date = QDate::currentDate().toString(Qt::ISODate);
+        const QString privateEntryId = first.adapter->createEntry(
+            localSpaceId, date, false, QStringLiteral("Только на этом устройстве"));
+        const QString sharedEntryId = first.adapter->createEntry(
+            first.adapter->diarySpaceId(), date, true, QStringLiteral("Общая задача"));
+        QVERIFY(!privateEntryId.isEmpty());
+        QVERIFY(!sharedEntryId.isEmpty());
+        QVERIFY(first.repository->synchronizationDevice(second.id())->hasPendingChanges);
+        synchronizeThroughAdapter(first, second);
+        QVERIFY(!first.repository->synchronizationDevice(second.id())->hasPendingChanges);
+        QCOMPARE(first.repository->synchronizationDevice(second.id())->name, QStringLiteral("Телефон"));
+        QVERIFY(second.repository->entry(sharedEntryId));
+        QVERIFY(!second.repository->entry(privateEntryId));
+        QVERIFY(!second.repository->space(localSpaceId));
+
+        QVERIFY(first.adapter->setEntryText(sharedEntryId, QStringLiteral("Версия Windows")));
+        QVERIFY(second.adapter->setEntryText(sharedEntryId, QStringLiteral("Версия Android")));
+        synchronizeThroughAdapter(first, second);
+        QCOMPARE(first.adapter->conflicts().size(), 1);
+        QCOMPARE(second.adapter->conflicts().size(), 1);
+        bool conflictNotification = false;
+        const QVariantList notifications = first.adapter->notifications();
+        for (const QVariant &value : notifications) {
+            const QVariantMap notification = value.toMap();
+            if (notification.value(QStringLiteral("kind")).toString() == QStringLiteral("conflict"))
+                conflictNotification = true;
+        }
+        QVERIFY(conflictNotification);
+
+        const QVariantMap conflict = second.adapter->conflicts().first().toMap();
+        const QVariantList versions = conflict.value(QStringLiteral("versions")).toList();
+        QCOMPARE(versions.size(), 2);
+        QString selectedOperationId;
+        for (const QVariant &value : versions) {
+            const QVariantMap version = value.toMap();
+            QVERIFY(!version.value(QStringLiteral("deviceName")).toString().isEmpty());
+            QVERIFY(!version.value(QStringLiteral("createdAt")).toString().isEmpty());
+            if (version.value(QStringLiteral("valueText")).toString() == QStringLiteral("Версия Windows"))
+                selectedOperationId = version.value(QStringLiteral("operationId")).toString();
+        }
+        QVERIFY(!selectedOperationId.isEmpty());
+        first.adapter->markAllNotificationsRead();
+        QCOMPARE(first.adapter->unreadNotifications(), 0);
+        QVERIFY2(second.adapter->resolveConflict(conflict.value(QStringLiteral("id")).toString(), selectedOperationId),
+            qPrintable(second.adapter->lastError()));
+        QCOMPARE(second.repository->entry(sharedEntryId)->text, QStringLiteral("Версия Windows"));
+        QVERIFY(second.adapter->conflicts().isEmpty());
+        synchronizeThroughAdapter(second, first);
+        QCOMPARE(first.repository->entry(sharedEntryId)->text, QStringLiteral("Версия Windows"));
+        QVERIFY(first.adapter->conflicts().isEmpty());
+
+        const QString afterRevokeId = first.adapter->createEntry(
+            first.adapter->diarySpaceId(), date, false, QStringLiteral("После отзыва"));
+        QVERIFY(!afterRevokeId.isEmpty());
+        QVERIFY(first.adapter->revokeDevice(second.id()));
+        QVERIFY(first.repository->synchronizationDevice(second.id())->revoked);
+        QSignalSpy secondFinished(second.network.get(), &LanSyncNode::synchronizationFinished);
+        QVERIFY2(second.adapter->synchronizeDevice(first.id()), qPrintable(second.adapter->lastError()));
+        QTRY_VERIFY_WITH_TIMEOUT(!secondFinished.isEmpty(), 15000);
+        QVERIFY(!secondFinished.front().at(1).toString().isEmpty());
+        QVERIFY(!second.repository->entry(afterRevokeId));
+        bool errorNotification = false;
+        const QVariantList errors = second.adapter->notifications();
+        for (const QVariant &value : errors) {
+            if (value.toMap().value(QStringLiteral("kind")).toString() == QStringLiteral("error"))
+                errorNotification = true;
+        }
+        QVERIFY(errorNotification);
+    }
+
+    void automaticSynchronizationFollowsLocalChanges()
+    {
+        NetworkNode first;
+        NetworkNode second;
+        QVERIFY(first.open());
+        QVERIFY(second.open());
+        QUdpSocket reservation;
+        QVERIFY(reservation.bind(QHostAddress::LocalHost, 0));
+        const quint16 discoveryPort = reservation.localPort();
+        reservation.close();
+        QVERIFY2(first.start(discoveryPort), qPrintable(first.error));
+        QVERIFY2(second.start(discoveryPort), qPrintable(second.error));
+        first.createAdapter(true);
+        second.createAdapter(true);
+        pairThroughAdapters(first, second);
+        QTest::qWait(2000);
+
+        const QString date = QDate::currentDate().toString(Qt::ISODate);
+        const QString firstEntryId = first.adapter->createEntry(
+            first.adapter->diarySpaceId(), date, false, QStringLiteral("Автоматически с первого"));
+        QVERIFY(!firstEntryId.isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(second.repository->entry(firstEntryId).has_value(), 25000);
+
+        const QString secondEntryId = second.adapter->createEntry(
+            second.adapter->diarySpaceId(), date, false, QStringLiteral("Автоматически со второго"));
+        QVERIFY(!secondEntryId.isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(first.repository->entry(secondEntryId).has_value(), 25000);
     }
 
     void invalidInputReportsError()
