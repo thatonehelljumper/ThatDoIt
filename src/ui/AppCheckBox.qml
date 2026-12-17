@@ -6,7 +6,10 @@ CheckBox {
 
     spacing: 8
     padding: 2
-    implicitHeight: 32
+    // Зона касания не меньше 44×44 (удобно попадать пальцем),
+    // визуальный квадрат остаётся компактным (20×20, по центру высоты).
+    implicitHeight: 44
+    implicitWidth: control.text.length > 0 ? implicitContentWidth + leftPadding + rightPadding : 44
     font.pixelSize: 14
     hoverEnabled: true
     Accessible.name: text

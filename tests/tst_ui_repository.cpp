@@ -449,6 +449,23 @@ private slots:
         synchronizeThroughAdapter(first, second);
         QVERIFY(!first.repository->synchronizationDevice(second.id())->hasPendingChanges);
         QCOMPARE(first.repository->synchronizationDevice(second.id())->name, QStringLiteral("Телефон"));
+
+        // Даты в списках интерфейса форматируются на русском независимо
+        // от системной локали ОС.
+        const QLocale previousDefault = QLocale();
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+        const QRegularExpression cyrillic(QStringLiteral("[а-яёА-ЯЁ]"));
+        bool foundLastSyncDate = false;
+        for (const QVariant &value : first.adapter->devices()) {
+            const QString lastSync = value.toMap().value(QStringLiteral("lastSync")).toString();
+            if (lastSync.isEmpty() || lastSync == QStringLiteral("Ещё не было")
+                || lastSync == QStringLiteral("—"))
+                continue;
+            QVERIFY2(lastSync.contains(cyrillic), qPrintable(lastSync));
+            foundLastSyncDate = true;
+        }
+        QVERIFY(foundLastSyncDate);
+
         QVERIFY(second.repository->entry(sharedEntryId));
         QVERIFY(!second.repository->entry(privateEntryId));
         QVERIFY(!second.repository->space(localSpaceId));
@@ -468,13 +485,16 @@ private slots:
         QVERIFY(conflictNotification);
 
         const QVariantMap conflict = second.adapter->conflicts().first().toMap();
+        QVERIFY2(conflict.value(QStringLiteral("createdAt")).toString().contains(cyrillic),
+                 qPrintable(conflict.value(QStringLiteral("createdAt")).toString()));
         const QVariantList versions = conflict.value(QStringLiteral("versions")).toList();
         QCOMPARE(versions.size(), 2);
         QString selectedOperationId;
         for (const QVariant &value : versions) {
             const QVariantMap version = value.toMap();
             QVERIFY(!version.value(QStringLiteral("deviceName")).toString().isEmpty());
-            QVERIFY(!version.value(QStringLiteral("createdAt")).toString().isEmpty());
+            QVERIFY2(version.value(QStringLiteral("createdAt")).toString().contains(cyrillic),
+                     qPrintable(version.value(QStringLiteral("createdAt")).toString()));
             if (version.value(QStringLiteral("valueText")).toString() == QStringLiteral("Версия Windows"))
                 selectedOperationId = version.value(QStringLiteral("operationId")).toString();
         }
@@ -506,6 +526,7 @@ private slots:
                 errorNotification = true;
         }
         QVERIFY(errorNotification);
+        QLocale::setDefault(previousDefault);
     }
 
     void appearanceDefaultsToSystemAndDefaultAccent()
@@ -522,6 +543,26 @@ private slots:
             const QString color = preset.value(QStringLiteral("color")).toString();
             QVERIFY(QRegularExpression(QStringLiteral("^#[0-9a-f]{6}$")).match(color).hasMatch());
         }
+    }
+
+    void dateFormattingIsAlwaysRussian()
+    {
+        MockAppRepository repository;
+        RepositoryAdapter adapter(&repository, QStringLiteral("test"));
+        const QLocale previousDefault = QLocale();
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+
+        const QString longDate = adapter.formatDateLong(QStringLiteral("2026-12-17"));
+        QVERIFY(longDate.contains(QStringLiteral("декабря")));
+        QVERIFY(!longDate.contains(QLatin1Char('D')));
+
+        const QString shortDate = adapter.formatDateShort(QStringLiteral("2026-12-17"));
+        QVERIFY(shortDate.contains(QStringLiteral("дек")));
+        QVERIFY(!shortDate.contains(QLatin1Char('D')));
+
+        QCOMPARE(adapter.formatDateLong(QStringLiteral("not-a-date")), QStringLiteral("not-a-date"));
+
+        QLocale::setDefault(previousDefault);
     }
 
     void appearanceSettingsPersistAcrossRestarts()

@@ -371,14 +371,11 @@ ApplicationWindow {
         }
     }
 
-    Dialog {
+    AppDialog {
         id: categoryDialog
         property string editingSpaceId: ""
         property alias categoryName: categoryNameField.text
         title: editingSpaceId ? qsTr("Переименовать категорию") : qsTr("Новая категория")
-        modal: true
-        standardButtons: Dialog.Cancel | Dialog.Ok
-        anchors.centerIn: parent
         onOpened: {
             if (!editingSpaceId) categoryNameField.text = ""
             categoryScope.currentIndex = editingSpaceId
@@ -386,13 +383,12 @@ ApplicationWindow {
             categoryNameField.forceActiveFocus()
         }
         contentItem: ColumnLayout {
-            width: Math.min(340, window.width - 48)
             spacing: 12
             AppField {
                 id: categoryNameField
                 Layout.fillWidth: true
                 placeholderText: qsTr("Название категории")
-                onAccepted: categoryDialog.accept()
+                onAccepted: acceptButton.clicked()
             }
             Text {
                 text: qsTr("Синхронизация")
@@ -411,6 +407,23 @@ ApplicationWindow {
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                AppButton {
+                    text: qsTr("Отмена")
+                    variant: "ghost"
+                    onClicked: categoryDialog.close()
+                }
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    id: acceptButton
+                    text: categoryDialog.editingSpaceId ? qsTr("Сохранить") : qsTr("Создать")
+                    variant: "primary"
+                    enabled: categoryNameField.text.trim() !== ""
+                    onClicked: categoryDialog.accept()
+                }
             }
         }
         onAccepted: {

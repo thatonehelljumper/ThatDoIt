@@ -13,7 +13,10 @@ ComboBox {
     hoverEnabled: true
 
     delegate: ItemDelegate {
+        // required-свойства: без объявления modelData DelegateModel не
+        // подставляет элемент массива в делегат, и текст пунктов остаётся пустым.
         required property var model
+        required property var modelData
         required property int index
         width: ListView.view.width
         height: 38

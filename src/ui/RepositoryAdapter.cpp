@@ -10,6 +10,7 @@
 #include <QDateTime>
 #include <QGuiApplication>
 #include <QJsonDocument>
+#include <QLocale>
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSettings>
@@ -30,6 +31,13 @@ QString normalizeAccentColor(const QString &value)
     static const QRegularExpression pattern(QStringLiteral("^#[0-9a-fA-F]{6}$"));
     const QString cleaned = value.trimmed();
     return pattern.match(cleaned).hasMatch() ? cleaned.toLower() : QString();
+}
+
+// Даты в интерфейсе всегда форматируются на русском, независимо от локали ОС
+// (на Android системная локаль может быть английской).
+QString formatDateTimeRu(const QDateTime &value, const QString &format)
+{
+    return QLocale(QLocale::Russian, QLocale::Russia).toString(value.toLocalTime(), format);
 }
 
 } // namespace
@@ -224,10 +232,10 @@ QVariantList RepositoryAdapter::devices() const
             {QStringLiteral("active"), active},
             {QStringLiteral("state"), state},
             {QStringLiteral("lastSeen"), lastSeen.isValid()
-                    ? lastSeen.toLocalTime().toString(QStringLiteral("d MMM yyyy, HH:mm"))
+                    ? formatDateTimeRu(lastSeen, QStringLiteral("d MMM yyyy, HH:mm"))
                     : QStringLiteral("Никогда")},
             {QStringLiteral("lastSync"), device.lastSyncedAt.isValid()
-                    ? device.lastSyncedAt.toLocalTime().toString(QStringLiteral("d MMM yyyy, HH:mm"))
+                    ? formatDateTimeRu(device.lastSyncedAt, QStringLiteral("d MMM yyyy, HH:mm"))
                     : QStringLiteral("Ещё не было")},
             {QStringLiteral("pending"), device.hasPendingChanges},
             {QStringLiteral("pendingText"), device.hasPendingChanges
@@ -273,7 +281,7 @@ QVariantList RepositoryAdapter::pairingRequests() const
             {QStringLiteral("name"), request.deviceName},
             {QStringLiteral("address"), request.address.toString()},
             {QStringLiteral("fingerprint"), request.keyFingerprint},
-            {QStringLiteral("requestedAt"), request.requestedAt.toLocalTime().toString(QStringLiteral("d MMM yyyy, HH:mm"))},
+            {QStringLiteral("requestedAt"), formatDateTimeRu(request.requestedAt, QStringLiteral("d MMM yyyy, HH:mm"))},
         });
     }
     return result;
@@ -483,6 +491,22 @@ QString RepositoryAdapter::spaceSyncScope(const QString &spaceId) const
         return {};
     return value->syncScope == Space::SyncScope::LocalOnly
         ? QStringLiteral("local_only") : QStringLiteral("user_devices");
+}
+
+QString RepositoryAdapter::formatDateLong(const QString &dateIso) const
+{
+    const QDate date = QDate::fromString(dateIso, Qt::ISODate);
+    if (!date.isValid())
+        return dateIso;
+    return QLocale(QLocale::Russian, QLocale::Russia).toString(date, QStringLiteral("d MMMM yyyy"));
+}
+
+QString RepositoryAdapter::formatDateShort(const QString &dateIso) const
+{
+    const QDate date = QDate::fromString(dateIso, Qt::ISODate);
+    if (!date.isValid())
+        return dateIso;
+    return QLocale(QLocale::Russian, QLocale::Russia).toString(date, QStringLiteral("d MMM"));
 }
 
 QString RepositoryAdapter::createSpace(const QString &name, bool localOnly)
@@ -717,7 +741,7 @@ QVariantMap RepositoryAdapter::conflictMap(const Conflict &conflict) const
             {QStringLiteral("operationId"), operation->opId},
             {QStringLiteral("deviceId"), operation->deviceId},
             {QStringLiteral("deviceName"), deviceDisplayName(operation->deviceId)},
-            {QStringLiteral("createdAt"), operation->createdAt.toLocalTime().toString(QStringLiteral("d MMM yyyy, HH:mm:ss"))},
+            {QStringLiteral("createdAt"), formatDateTimeRu(operation->createdAt, QStringLiteral("d MMM yyyy, HH:mm:ss"))},
             {QStringLiteral("value"), value.toVariant()},
             {QStringLiteral("valueText"), valueText},
         });
@@ -730,7 +754,7 @@ QVariantMap RepositoryAdapter::conflictMap(const Conflict &conflict) const
         {QStringLiteral("entryTitle"), entryValue ? entryValue->text : QStringLiteral("Запись %1…").arg(conflict.entityId.left(8))},
         {QStringLiteral("field"), conflict.field},
         {QStringLiteral("fieldLabel"), fieldLabel},
-        {QStringLiteral("createdAt"), conflict.createdAt.toLocalTime().toString(QStringLiteral("d MMM yyyy, HH:mm"))},
+        {QStringLiteral("createdAt"), formatDateTimeRu(conflict.createdAt, QStringLiteral("d MMM yyyy, HH:mm"))},
         {QStringLiteral("versions"), versions},
     };
 }
@@ -744,7 +768,7 @@ QVariantMap RepositoryAdapter::notificationMap(const Notification &notification)
         {QStringLiteral("kind"), notification.kind},
         {QStringLiteral("targetId"), notification.targetId},
         {QStringLiteral("read"), notification.read},
-        {QStringLiteral("createdAt"), notification.createdAt.toLocalTime().toString(QStringLiteral("d MMM yyyy, HH:mm"))},
+        {QStringLiteral("createdAt"), formatDateTimeRu(notification.createdAt, QStringLiteral("d MMM yyyy, HH:mm"))},
     };
 }
 

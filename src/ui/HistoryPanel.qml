@@ -81,7 +81,7 @@ Rectangle {
                         contentItem: Column {
                             spacing: 3
                             Text {
-                                text: Qt.formatDate(new Date(modelData.date + "T12:00:00"), "d MMMM yyyy")
+                                text: appRepository.formatDateLong(modelData.date)
                                 color: Theme.text
                                 font.pixelSize: 14
                                 font.bold: true

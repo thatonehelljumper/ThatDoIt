@@ -317,23 +317,14 @@ Item {
         }
     }
 
-    Dialog {
+    AppDialog {
         id: pairingDialog
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        modal: true
         title: qsTr("Подключить устройство")
-        standardButtons: Dialog.Cancel | Dialog.Ok
         onOpened: {
             pairingCodeField.text = ""
             pairingCodeField.forceActiveFocus()
         }
-        onAccepted: {
-            if (pairingCodeField.text.length === 8)
-                appRepository.requestPairing(root.pairingPeerId, pairingCodeField.text)
-        }
         contentItem: ColumnLayout {
-            width: Math.min(340, root.width - 48)
             spacing: 12
             Text {
                 text: qsTr("Введите восьмизначный код, показанный на другом устройстве.")
@@ -347,24 +338,59 @@ Item {
                 placeholderText: "00000000"
                 inputMethodHints: Qt.ImhDigitsOnly
                 validator: RegularExpressionValidator { regularExpression: /[0-9]{0,8}/ }
-                onAccepted: pairingDialog.accept()
+                onAccepted: acceptButton.clicked()
             }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                AppButton {
+                    text: qsTr("Отмена")
+                    variant: "ghost"
+                    onClicked: pairingDialog.close()
+                }
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    id: acceptButton
+                    text: qsTr("Подключить")
+                    variant: "primary"
+                    enabled: pairingCodeField.text.length === 8
+                    onClicked: pairingDialog.accept()
+                }
+            }
+        }
+        onAccepted: {
+            if (pairingCodeField.text.length === 8)
+                appRepository.requestPairing(root.pairingPeerId, pairingCodeField.text)
         }
     }
 
-    Dialog {
+    AppDialog {
         id: revokeDialog
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        modal: true
         title: qsTr("Отозвать доступ?")
-        standardButtons: Dialog.Cancel | Dialog.Ok
         onAccepted: appRepository.revokeDevice(root.revokeDeviceId)
-        contentItem: Text {
-            width: Math.min(340, root.width - 48)
-            text: qsTr("%1 не сможет начать новые сеансы синхронизации. Копии данных, уже полученные этим устройством, останутся на нём.").arg(root.revokeDeviceName)
-            color: Theme.text
-            wrapMode: Text.Wrap
+        contentItem: ColumnLayout {
+            spacing: 12
+            Text {
+                text: qsTr("%1 не сможет начать новые сеансы синхронизации. Копии данных, уже полученные этим устройством, останутся на нём.").arg(root.revokeDeviceName)
+                color: Theme.text
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                AppButton {
+                    text: qsTr("Отмена")
+                    variant: "ghost"
+                    onClicked: revokeDialog.close()
+                }
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    text: qsTr("Отозвать")
+                    variant: "danger"
+                    onClicked: revokeDialog.accept()
+                }
+            }
         }
     }
 }

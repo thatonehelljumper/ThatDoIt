@@ -81,7 +81,7 @@ Item {
                                 }
                                 Text {
                                     text: appRepository.spaceName(modelData.spaceId) + " · " +
-                                        Qt.formatDate(new Date(modelData.date + "T12:00:00"), "d MMMM yyyy")
+                                        appRepository.formatDateLong(modelData.date)
                                     color: Theme.textMuted
                                     font.pixelSize: 12
                                 }

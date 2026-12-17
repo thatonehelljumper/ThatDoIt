@@ -6,7 +6,8 @@ Switch {
 
     spacing: 8
     padding: 4
-    implicitHeight: 32
+    // Зона касания по высоте не меньше 44 px.
+    implicitHeight: 44
     font.pixelSize: 14
     hoverEnabled: true
     Accessible.name: text

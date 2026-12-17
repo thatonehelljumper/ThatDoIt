@@ -3,6 +3,7 @@
 #include "ui/RepositoryAdapter.h"
 
 #include <QApplication>
+#include <QLocale>
 #include <QMessageBox>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -13,6 +14,9 @@
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
+    // Интерфейс всегда на русском: фиксируем локаль форматирования дат,
+    // чтобы Qt.formatDate() в QML не зависел от системной локали ОС.
+    QLocale::setDefault(QLocale(QLocale::Russian, QLocale::Russia));
     QCoreApplication::setApplicationName(QStringLiteral("ThatDoIt"));
     QCoreApplication::setApplicationVersion(QStringLiteral(THATDOIT_VERSION));
     QCoreApplication::setOrganizationName(QStringLiteral("ThatDoIt"));

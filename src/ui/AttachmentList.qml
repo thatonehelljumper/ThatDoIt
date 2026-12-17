@@ -136,21 +136,30 @@ Item {
         }
     }
 
-    Dialog {
+    AppDialog {
         id: previewDialog
         property string sourceUrl: ""
         property string titleText: ""
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 24, 900)
-        height: Math.min(parent.height - 24, 700)
-        modal: true
         title: titleText
-        standardButtons: Dialog.Close
-        contentItem: Image {
-            source: previewDialog.sourceUrl
-            asynchronous: true
-            fillMode: Image.PreserveAspectFit
+        preferredWidth: 900
+        height: Math.min(700, parent ? parent.height - 32 : 700)
+        contentItem: ColumnLayout {
+            spacing: 12
+            Image {
+                source: previewDialog.sourceUrl
+                asynchronous: true
+                fillMode: Image.PreserveAspectFit
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    text: qsTr("Закрыть")
+                    onClicked: previewDialog.close()
+                }
+            }
         }
     }
 }

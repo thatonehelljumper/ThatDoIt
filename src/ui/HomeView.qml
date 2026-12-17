@@ -56,40 +56,52 @@ Item {
 
             Rectangle {
                 Layout.fillWidth: true
-                implicitHeight: summaryRow.implicitHeight + 36
+                implicitHeight: summaryColumn.implicitHeight + 36
                 radius: Theme.radiusLarge
                 color: Theme.heroBackground
 
-                RowLayout {
-                    id: summaryRow
+                ColumnLayout {
+                    id: summaryColumn
                     anchors.fill: parent
                     anchors.margins: 18
-                    spacing: 18
-                    ColumnLayout {
+                    spacing: 14
+
+                    GridLayout {
+                        id: summaryGrid
                         Layout.fillWidth: true
-                        Text {
-                            text: qsTr("Сегодня")
-                            color: Theme.withAlpha(Theme.heroForeground, 0.85)
-                            font.pixelSize: 13
-                        }
-                        Text {
-                            text: qsTr("Выполнено %1 из %2").arg(root.todaySummary.completed).arg(root.todaySummary.total)
-                            color: Theme.heroForeground
-                            font.pixelSize: 24
-                            font.bold: true
-                        }
-                        Text {
-                            text: root.todaySummary.total === root.todaySummary.completed && root.todaySummary.total > 0
-                                ? qsTr("Все записи выполнены — отличная работа!")
-                                : qsTr("Двигайтесь в своём темпе, по одному пункту.")
-                            color: Theme.withAlpha(Theme.heroForeground, 0.9)
-                            wrapMode: Text.Wrap
+                        columns: summaryGrid.width >= 430 ? 2 : 1
+                        columnSpacing: 18
+                        rowSpacing: 12
+
+                        ColumnLayout {
                             Layout.fillWidth: true
+                            Text {
+                                text: qsTr("Сегодня")
+                                color: Theme.withAlpha(Theme.heroForeground, 0.85)
+                                font.pixelSize: 13
+                            }
+                            Text {
+                                text: qsTr("Выполнено %1 из %2").arg(root.todaySummary.completed).arg(root.todaySummary.total)
+                                color: Theme.heroForeground
+                                font.pixelSize: 24
+                                font.bold: true
+                            }
+                            Text {
+                                text: root.todaySummary.total === root.todaySummary.completed && root.todaySummary.total > 0
+                                    ? qsTr("Все записи выполнены — отличная работа!")
+                                    : qsTr("Двигайтесь в своём темпе, по одному пункту.")
+                                color: Theme.withAlpha(Theme.heroForeground, 0.9)
+                                wrapMode: Text.Wrap
+                                Layout.fillWidth: true
+                            }
                         }
-                    }
-                    AppButton {
-                        text: qsTr("Открыть сегодня")
-                        onClicked: root.todayRequested()
+                        AppButton {
+                            text: qsTr("Ежедневник")
+                            onClicked: root.todayRequested()
+                            Layout.alignment: summaryGrid.width >= 430
+                                ? Qt.AlignVCenter | Qt.AlignRight
+                                : Qt.AlignVCenter | Qt.AlignLeft
+                        }
                     }
                 }
             }
@@ -158,7 +170,7 @@ Item {
                             }
                             Text {
                                 text: appRepository.spaceName(modelData.spaceId) + " · " +
-                                    Qt.formatDate(new Date(modelData.date + "T12:00:00"), "d MMMM") +
+                                    appRepository.formatDateShort(modelData.date) +
                                     (modelData.time ? " · " + modelData.time : "")
                                 color: Theme.textMuted
                                 font.pixelSize: 12

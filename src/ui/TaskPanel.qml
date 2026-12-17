@@ -221,17 +221,32 @@ Item {
         }
     }
 
-    Dialog {
+    AppDialog {
         id: deleteDialog
         title: qsTr("Удалить задачу?")
-        modal: true
-        standardButtons: Dialog.Cancel | Dialog.Ok
-        anchors.centerIn: parent
-        Text {
-            text: qsTr("Это отдельное явное удаление, а не отметка о выполнении.")
-            color: Theme.text
-            wrapMode: Text.Wrap
-            width: 300
+        contentItem: ColumnLayout {
+            spacing: 12
+            Text {
+                text: qsTr("Это отдельное явное удаление, а не отметка о выполнении.")
+                color: Theme.text
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                AppButton {
+                    text: qsTr("Отмена")
+                    variant: "ghost"
+                    onClicked: deleteDialog.close()
+                }
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    text: qsTr("Удалить")
+                    variant: "danger"
+                    onClicked: deleteDialog.accept()
+                }
+            }
         }
         onAccepted: {
             if (appRepository.deleteEntry(root.entryId))

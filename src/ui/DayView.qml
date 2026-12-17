@@ -30,6 +30,8 @@ Item {
     signal historyRequested()
     signal dateChanged(string dateIso)
 
+    readonly property bool narrow: width < 560
+
     function childrenFor(parentId) {
         var result = []
         for (var i = 0; i < dayEntries.length; ++i)
@@ -52,7 +54,7 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 24
+        anchors.margins: root.narrow ? 16 : 24
         spacing: 16
 
         RowLayout {
@@ -76,7 +78,7 @@ Item {
                     font.pixelSize: 11
                 }
                 Text {
-                    text: Qt.formatDate(new Date(root.selectedDate + "T12:00:00"), "d MMMM yyyy")
+                    text: appRepository.formatDateLong(root.selectedDate)
                     color: Theme.text
                     font.pixelSize: 27
                     font.bold: true

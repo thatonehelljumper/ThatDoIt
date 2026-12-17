@@ -88,6 +88,10 @@ public:
     Q_INVOKABLE QVariantList search(const QString &query) const;
     Q_INVOKABLE QString spaceName(const QString &spaceId) const;
     Q_INVOKABLE QString spaceSyncScope(const QString &spaceId) const;
+    // Русское форматирование дат для QML: «d MMMM yyyy» / «d MMM».
+    // Не зависит от системной локали ОС (на Android она может быть английской).
+    Q_INVOKABLE QString formatDateLong(const QString &dateIso) const;
+    Q_INVOKABLE QString formatDateShort(const QString &dateIso) const;
 
     Q_INVOKABLE QString createSpace(const QString &name, bool localOnly = false);
     Q_INVOKABLE bool renameSpace(const QString &spaceId, const QString &name);
