@@ -2,6 +2,7 @@
 
 #include "core/AttachmentPolicy.h"
 #include "core/Validation.h"
+#include "platform/DeviceName.h"
 #include "storage/SqliteRepository.h"
 #include "sync/SyncEngine.h"
 
@@ -10,7 +11,6 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QHostInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
@@ -66,12 +66,6 @@ QSslConfiguration tlsConfiguration()
     configuration.setProtocol(QSsl::SecureProtocols);
     configuration.setPeerVerifyMode(QSslSocket::VerifyPeer);
     return configuration;
-}
-
-QString deviceName()
-{
-    const QString name = QHostInfo::localHostName().trimmed();
-    return name.isEmpty() ? QStringLiteral("ThatDoIt") : name.left(120);
 }
 
 Device::Platform devicePlatform()
@@ -895,7 +889,7 @@ struct LanSyncNode::Session
 LanSyncNode::LanSyncNode(SqliteRepository &repository, QObject *parent)
     : QObject(parent)
     , m_repository(repository)
-    , m_localDeviceName(deviceName())
+    , m_localDeviceName(defaultDeviceName())
     , m_announcementId(createId())
 {
 }
@@ -1011,7 +1005,7 @@ QString LanSyncNode::keyFingerprint() const
 void LanSyncNode::setLocalDeviceName(const QString &name)
 {
     const QString cleaned = name.trimmed().left(120);
-    m_localDeviceName = cleaned.isEmpty() ? deviceName() : cleaned;
+    m_localDeviceName = cleaned.isEmpty() ? defaultDeviceName() : cleaned;
 }
 
 QVector<DiscoveredPeer> LanSyncNode::discoveredPeers() const
@@ -1261,14 +1255,14 @@ bool LanSyncNode::renameDevice(const Id &deviceId, const QString &name, QString 
     return accept(errorMessage);
 }
 
-bool LanSyncNode::revokeDevice(const Id &deviceId, QString *errorMessage)
+bool LanSyncNode::removeDevice(const Id &deviceId, QString *errorMessage)
 {
-    if (!m_repository.revokeDevice(deviceId, errorMessage))
+    if (!m_repository.removeDevice(deviceId, errorMessage))
         return false;
     const QList<Session *> sessions = m_sessions;
     for (Session *session : sessions) {
         if (session->isSynchronizing() && session->peerId == deviceId)
-            session->sendError(QStringLiteral("device_revoked"), QStringLiteral("Device access was revoked."), true, true);
+            session->sendError(QStringLiteral("device_revoked"), QStringLiteral("Device access was removed."), true, true);
     }
     emit pairedDevicesChanged();
     return accept(errorMessage);

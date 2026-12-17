@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QHostInfo>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStyleHints>
@@ -272,7 +273,7 @@ private slots:
         QVERIFY(devices.first().toMap().value(QStringLiteral("current")).toBool());
         QVERIFY(adapter.renameDevice(currentId, QStringLiteral("Мой компьютер")));
         QCOMPARE(adapter.deviceName(), QStringLiteral("Мой компьютер"));
-        QVERIFY(!adapter.revokeDevice(currentId));
+        QVERIFY(!adapter.removeDevice(currentId));
         QVERIFY(adapter.lastError().contains(QStringLiteral("синхронизации")));
     }
 
@@ -512,8 +513,24 @@ private slots:
         const QString afterRevokeId = first.adapter->createEntry(
             first.adapter->diarySpaceId(), date, false, QStringLiteral("После отзыва"));
         QVERIFY(!afterRevokeId.isEmpty());
-        QVERIFY(first.adapter->revokeDevice(second.id()));
-        QVERIFY(first.repository->synchronizationDevice(second.id())->revoked);
+        const Operation::Sequence journalSizeBeforeRemoval = first.repository->lastSequence(first.id());
+        QVERIFY(first.adapter->removeDevice(second.id()));
+        QVERIFY(!first.repository->synchronizationDevice(second.id()).has_value());
+        QCOMPARE(first.adapter->devices().size(), 1);
+        QCOMPARE(first.repository->lastSequence(first.id()), journalSizeBeforeRemoval);
+        QVERIFY(first.repository->entry(sharedEntryId));
+        QVERIFY(first.repository->space(localSpaceId));
+
+        bool discoveredAsNew = false;
+        for (const QVariant &value : first.adapter->discoveredDevices()) {
+            const QVariantMap peer = value.toMap();
+            if (peer.value(QStringLiteral("id")).toString() == second.id()) {
+                discoveredAsNew = true;
+                QVERIFY(!peer.value(QStringLiteral("paired")).toBool());
+            }
+        }
+        QVERIFY(discoveredAsNew);
+
         QSignalSpy secondFinished(second.network.get(), &LanSyncNode::synchronizationFinished);
         QVERIFY2(second.adapter->synchronizeDevice(first.id()), qPrintable(second.adapter->lastError()));
         QTRY_VERIFY_WITH_TIMEOUT(!secondFinished.isEmpty(), 15000);
@@ -526,7 +543,51 @@ private slots:
                 errorNotification = true;
         }
         QVERIFY(errorNotification);
+
+        pairThroughAdapters(first, second);
+        QCOMPARE(first.adapter->devices().size(), 2);
+        QCOMPARE(second.adapter->devices().size(), 2);
+        const QString fromSecondId = second.adapter->createEntry(
+            second.adapter->diarySpaceId(), date, false, QStringLiteral("Со второго после перепривязки"));
+        QVERIFY(!fromSecondId.isEmpty());
+        synchronizeThroughAdapter(first, second);
+        QVERIFY(first.repository->entry(fromSecondId));
+        QVERIFY(second.repository->entry(afterRevokeId));
+        QCOMPARE(first.repository->lastSequence(first.id()), journalSizeBeforeRemoval);
+        QCOMPARE(first.repository->operations(second.id(), 1, 1).size(), 1);
         QLocale::setDefault(previousDefault);
+    }
+
+    void defaultDeviceNameUsesSystemHostAndPreservesUserName()
+    {
+        MockAppRepository repository;
+        const QString hostName = QHostInfo::localHostName().trimmed();
+        {
+            RepositoryAdapter adapter(&repository, QStringLiteral("test"));
+            QVERIFY(!adapter.deviceName().isEmpty());
+            QVERIFY(adapter.deviceName() != QStringLiteral("Этот компьютер"));
+            if (!hostName.isEmpty())
+                QCOMPARE(adapter.deviceName(), hostName);
+            QSettings settings;
+            QCOMPARE(settings.value(QStringLiteral("device/name")).toString(), adapter.deviceName());
+
+            adapter.setDeviceName(QStringLiteral("   "));
+            QVERIFY(!adapter.lastError().isEmpty());
+            QVERIFY(adapter.deviceName() != QStringLiteral("   "));
+
+            adapter.setDeviceName(QStringLiteral("Рабочий ноутбук"));
+            QCOMPARE(adapter.deviceName(), QStringLiteral("Рабочий ноутбук"));
+        }
+        {
+            RepositoryAdapter restored(&repository, QStringLiteral("test"));
+            QCOMPARE(restored.deviceName(), QStringLiteral("Рабочий ноутбук"));
+        }
+
+        QSettings settings;
+        settings.setValue(QStringLiteral("device/name"), QStringLiteral("Планшет у окна"));
+        settings.sync();
+        RepositoryAdapter preconfigured(&repository, QStringLiteral("test"));
+        QCOMPARE(preconfigured.deviceName(), QStringLiteral("Планшет у окна"));
     }
 
     void appearanceDefaultsToSystemAndDefaultAccent()

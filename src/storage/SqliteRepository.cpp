@@ -1716,7 +1716,7 @@ QVector<Device> SqliteRepository::synchronizationDevices() const
     query.setForwardOnly(true);
     if (!query.exec(QStringLiteral(
             "SELECT device_id, owner_id, name, platform, revoked, last_seen_at, last_synced_at, synchronized_state "
-            "FROM sync_devices ORDER BY name COLLATE NOCASE, device_id"))) {
+            "FROM sync_devices WHERE revoked = 0 ORDER BY name COLLATE NOCASE, device_id"))) {
         return result;
     }
     while (query.next()) {
@@ -1828,15 +1828,15 @@ bool SqliteRepository::updateSynchronizationDevicePresence(const Device &device,
     return accept(errorMessage);
 }
 
-bool SqliteRepository::revokeDevice(const Id &deviceId, QString *errorMessage)
+bool SqliteRepository::removeDevice(const Id &deviceId, QString *errorMessage)
 {
     if (!isOpen())
         return reject(errorMessage, QStringLiteral("Repository is not open."));
     QSqlQuery query(m_db);
-    query.prepare(QStringLiteral("UPDATE sync_devices SET revoked = 1 WHERE device_id = ?"));
+    query.prepare(QStringLiteral("DELETE FROM sync_devices WHERE device_id = ?"));
     query.addBindValue(deviceId);
     if (!query.exec())
-        return reject(errorMessage, queryError(query, QStringLiteral("Cannot revoke the device.")));
+        return reject(errorMessage, queryError(query, QStringLiteral("Cannot remove the device.")));
     if (query.numRowsAffected() == 0)
         return reject(errorMessage, QStringLiteral("The device is not paired."));
     return accept(errorMessage);

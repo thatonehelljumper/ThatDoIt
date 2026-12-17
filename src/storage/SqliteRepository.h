@@ -103,7 +103,7 @@ public:
     bool trustDevice(const Device &device, const QByteArray &key, QString *errorMessage = nullptr);
     bool renameSynchronizationDevice(const Id &deviceId, const QString &name, QString *errorMessage = nullptr);
     bool updateSynchronizationDevicePresence(const Device &device, QString *errorMessage = nullptr);
-    bool revokeDevice(const Id &deviceId, QString *errorMessage = nullptr);
+    bool removeDevice(const Id &deviceId, QString *errorMessage = nullptr);
     bool markDeviceSynchronized(const Id &deviceId, QString *errorMessage = nullptr);
     bool markDeviceSynchronized(
         const Id &deviceId, const Operation::CausalState &synchronizedSequences, QString *errorMessage = nullptr);

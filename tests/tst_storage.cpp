@@ -1,5 +1,7 @@
 #include "storage/SqliteRepository.h"
 
+#include <QDir>
+#include <QFileInfo>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTemporaryDir>
@@ -612,6 +614,76 @@ private slots:
         QVERIFY(!targetRepository.operation(sent[0].opId));
         QCOMPARE(targetRepository.lastSequence(sourceRepository.deviceId()), Operation::Sequence(0));
         QVERIFY(!targetRepository.receivedSequences().contains(sourceRepository.deviceId()));
+    }
+
+    void removingDeviceKeepsJournalSpacesAndAttachments()
+    {
+        Fixture fixture;
+        QVERIFY2(fixture.open(), qPrintable(fixture.error));
+        auto &repository = *fixture.repository;
+
+        Space work = makeCategory();
+        Entry point = makeEntry(work.id, QDate(2026, 12, 17), QStringLiteral("Остаётся после отзыва"));
+        QVERIFY2(repository.createSpace(work, &fixture.error), qPrintable(fixture.error));
+        QVERIFY2(repository.createEntry(point, &fixture.error), qPrintable(fixture.error));
+
+        const QByteArray pngBytes = QByteArray::fromBase64(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+        const QString imagePath = QDir(fixture.directory.path()).filePath(QStringLiteral("pixel.png"));
+        {
+            QFile image(imagePath);
+            QVERIFY(image.open(QIODevice::WriteOnly));
+            QCOMPARE(image.write(pngBytes), pngBytes.size());
+        }
+        const auto attachment = repository.addImageAttachment(point.id, QUrl::fromLocalFile(imagePath), &fixture.error);
+        QVERIFY2(attachment.has_value(), qPrintable(fixture.error));
+        const QString blobPath = repository.attachmentBlobPath(attachment->sha256);
+        QVERIFY(QFileInfo::exists(blobPath));
+
+        Device peer;
+        peer.id = createId();
+        peer.ownerId = repository.authorId();
+        peer.name = QStringLiteral("Телефон");
+        peer.platform = Device::Platform::Android;
+        QVERIFY2(repository.trustDevice(peer, QByteArrayLiteral("peer-cert-der"), &fixture.error), qPrintable(fixture.error));
+        QVERIFY2(repository.markDeviceSynchronized(peer.id, &fixture.error), qPrintable(fixture.error));
+        QCOMPARE(repository.synchronizationDevices().size(), 1);
+
+        const QVector<Operation> journal = localOperations(fixture.repository);
+        const Operation::CausalState received = repository.receivedSequences();
+        const Operation::Sequence lastSequence = repository.lastSequence(repository.deviceId());
+
+        QVERIFY2(repository.removeDevice(peer.id, &fixture.error), qPrintable(fixture.error));
+        QVERIFY(repository.synchronizationDevices().isEmpty());
+        QVERIFY(!repository.synchronizationDevice(peer.id).has_value());
+        QVERIFY(repository.trustedDeviceCertificate(peer.id).isEmpty());
+        QVERIFY(!repository.removeDevice(peer.id, &fixture.error));
+
+        QCOMPARE(repository.operations(repository.deviceId(), 1, lastSequence).size(), journal.size());
+        QCOMPARE(repository.receivedSequences(), received);
+        QCOMPARE(repository.space(work.id)->name, work.name);
+        QCOMPARE(repository.entry(point.id)->text, point.text);
+        QCOMPARE(repository.attachments(point.id).size(), 1);
+        QVERIFY(QFileInfo::exists(blobPath));
+
+        Device legacyPeer = peer;
+        legacyPeer.id = createId();
+        legacyPeer.name = QStringLiteral("Старый отозванный");
+        QVERIFY2(repository.trustDevice(legacyPeer, QByteArrayLiteral("legacy-cert"), &fixture.error), qPrintable(fixture.error));
+        const QString connectionName = QStringLiteral("legacy_revoke_%1").arg(createId());
+        {
+            QSqlDatabase database = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connectionName);
+            database.setDatabaseName(repository.databasePath());
+            QVERIFY(database.open());
+            QSqlQuery query(database);
+            QVERIFY(query.exec(QStringLiteral("UPDATE sync_devices SET revoked = 1")));
+            database.close();
+        }
+        QSqlDatabase::removeDatabase(connectionName);
+
+        QVERIFY(repository.synchronizationDevices().isEmpty());
+        QVERIFY(repository.trustedDeviceCertificate(legacyPeer.id).isEmpty());
+        QVERIFY2(repository.removeDevice(legacyPeer.id, &fixture.error), qPrintable(fixture.error));
     }
 
     void localCompletionRollsBackWhenJournalInsertFails()

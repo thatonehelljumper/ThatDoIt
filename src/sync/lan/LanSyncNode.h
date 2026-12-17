@@ -79,7 +79,7 @@ public:
 
     bool synchronizeWith(const DiscoveredPeer &peer, QString *errorMessage = nullptr);
     bool renameDevice(const Id &deviceId, const QString &name, QString *errorMessage = nullptr);
-    bool revokeDevice(const Id &deviceId, QString *errorMessage = nullptr);
+    bool removeDevice(const Id &deviceId, QString *errorMessage = nullptr);
     [[nodiscard]] QVector<Device> pairedDevices() const;
 
 signals:

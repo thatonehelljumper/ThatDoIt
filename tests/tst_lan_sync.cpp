@@ -337,13 +337,29 @@ private slots:
 
         Entry afterRevoke = makeEntry(QStringLiteral("After revoke"));
         QVERIFY(first.repository->createEntry(afterRevoke));
-        QVERIFY2(first.network->revokeDevice(second.deviceId, &first.error), qPrintable(first.error));
+        QVERIFY2(first.network->removeDevice(second.deviceId, &first.error), qPrintable(first.error));
+        QVERIFY(!first.repository->synchronizationDevice(second.deviceId).has_value());
+        QVERIFY(first.repository->trustedDeviceCertificate(second.deviceId).isEmpty());
+        QVERIFY(first.repository->synchronizationDevices().isEmpty());
+
         QSignalSpy failed(second.network.get(), &LanSyncNode::synchronizationFinished);
         QVERIFY2(second.network->synchronizeWith(first.peer(), &second.error), qPrintable(second.error));
         QTRY_VERIFY_WITH_TIMEOUT(!failed.isEmpty(), 15000);
         QVERIFY(!failed.front().at(1).toString().isEmpty());
         QVERIFY(!second.repository->entry(afterRevoke.id));
-        QVERIFY(first.repository->synchronizationDevice(second.deviceId)->revoked);
+
+        pair(first, second);
+        QVERIFY(first.repository->synchronizationDevice(second.deviceId).has_value());
+        QVERIFY(second.repository->synchronizationDevice(first.deviceId).has_value());
+
+        Entry onSecondAfterPair = makeEntry(QStringLiteral("From second after re-pairing"));
+        QVERIFY(second.repository->createEntry(onSecondAfterPair));
+        synchronize(first, second);
+        QVERIFY(first.repository->entry(afterRevoke.id));
+        QVERIFY(second.repository->entry(afterRevoke.id));
+        QVERIFY(first.repository->entry(onSecondAfterPair.id));
+        QCOMPARE(first.repository->operations(first.deviceId, 1, 10).size(), 3);
+        QCOMPARE(second.repository->operations(second.deviceId, 1, 10).size(), 2);
     }
 
     void localOnlyHistoryIsExcludedWithoutBreakingSharedSequences()

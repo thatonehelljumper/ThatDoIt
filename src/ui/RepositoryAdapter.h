@@ -130,7 +130,7 @@ public:
     Q_INVOKABLE bool synchronizeDevice(const QString &deviceId);
     Q_INVOKABLE bool synchronizeAll();
     Q_INVOKABLE bool renameDevice(const QString &deviceId, const QString &name);
-    Q_INVOKABLE bool revokeDevice(const QString &deviceId);
+    Q_INVOKABLE bool removeDevice(const QString &deviceId);
 
 signals:
     void revisionChanged();
@@ -175,7 +175,7 @@ private:
     QString m_applicationVersion;
     QString m_lastError;
     QString m_profileName = QStringLiteral("Николай");
-    QString m_deviceName = QStringLiteral("Этот компьютер");
+    QString m_deviceName;
     bool m_showCompleted = false;
     QString m_themeMode = QStringLiteral("system");
     bool m_effectiveDark = false;

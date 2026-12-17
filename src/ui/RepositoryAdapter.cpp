@@ -1,6 +1,7 @@
 #include "ui/RepositoryAdapter.h"
 
 #include "core/Validation.h"
+#include "platform/DeviceName.h"
 #include "platform/ImagePicker.h"
 #include "platform/SystemTheme.h"
 #include "storage/SqliteRepository.h"
@@ -74,7 +75,14 @@ RepositoryAdapter::RepositoryAdapter(
 
     QSettings settings;
     m_profileName = settings.value(QStringLiteral("profile/name"), m_profileName).toString();
-    m_deviceName = settings.value(QStringLiteral("device/name"), m_deviceName).toString();
+    const QString storedDeviceName = settings.value(QStringLiteral("device/name")).toString().trimmed();
+    if (storedDeviceName.isEmpty()) {
+        m_deviceName = defaultDeviceName();
+        settings.setValue(QStringLiteral("device/name"), m_deviceName);
+        settings.sync();
+    } else {
+        m_deviceName = storedDeviceName;
+    }
     m_showCompleted = settings.value(QStringLiteral("view/show_completed"), false).toBool();
     const QString storedThemeMode = settings.value(QStringLiteral("appearance/theme_mode"), m_themeMode).toString();
     if (isValidThemeMode(storedThemeMode))
@@ -196,7 +204,6 @@ QVariantList RepositoryAdapter::devices() const
         {QStringLiteral("lastSync"), QStringLiteral("—")},
         {QStringLiteral("pending"), false},
         {QStringLiteral("pendingText"), QStringLiteral("Локальные изменения сохраняются автоматически")},
-        {QStringLiteral("revoked"), false},
     });
     if (!m_syncNode)
         return result;
@@ -211,13 +218,11 @@ QVariantList RepositoryAdapter::devices() const
                 break;
             }
         }
-        const bool available = onlinePeer && !device.revoked;
+        const bool available = onlinePeer != nullptr;
         const bool active = m_activeSynchronizations.contains(device.id);
         const QDateTime lastSeen = onlinePeer ? onlinePeer->lastSeenAt : device.lastSeenAt;
         QString state = QStringLiteral("Не в сети");
-        if (device.revoked)
-            state = QStringLiteral("Доступ отозван");
-        else if (active)
+        if (active)
             state = QStringLiteral("Передача данных…");
         else if (available)
             state = QStringLiteral("В сети");
@@ -241,7 +246,6 @@ QVariantList RepositoryAdapter::devices() const
             {QStringLiteral("pendingText"), device.hasPendingChanges
                     ? QStringLiteral("Есть непереданные изменения")
                     : QStringLiteral("Все известные изменения переданы")},
-            {QStringLiteral("revoked"), device.revoked},
         });
     }
     return result;
@@ -263,7 +267,6 @@ QVariantList RepositoryAdapter::discoveredDevices() const
             {QStringLiteral("fingerprint"), peer.keyFingerprint},
             {QStringLiteral("pairingAvailable"), peer.pairingAvailable},
             {QStringLiteral("paired"), paired.has_value()},
-            {QStringLiteral("revoked"), paired && paired->revoked},
         });
     }
     return result;
@@ -931,7 +934,7 @@ bool RepositoryAdapter::synchronizeAll()
     const QVector<DiscoveredPeer> peers = m_syncNode->discoveredPeers();
     for (const DiscoveredPeer &peer : peers) {
         const auto device = m_sqliteRepository->synchronizationDevice(peer.deviceId);
-        if (device && !device->revoked)
+        if (device)
             started = startSynchronization(peer.deviceId, false) || started;
     }
     if (!started)
@@ -953,14 +956,14 @@ bool RepositoryAdapter::renameDevice(const QString &deviceId, const QString &nam
     return apply(m_syncNode->renameDevice(deviceId, name, &error), error);
 }
 
-bool RepositoryAdapter::revokeDevice(const QString &deviceId)
+bool RepositoryAdapter::removeDevice(const QString &deviceId)
 {
     if (deviceId == m_currentDevice.id)
-        return apply(false, QStringLiteral("Текущее устройство нельзя отозвать из синхронизации."));
+        return apply(false, QStringLiteral("Текущее устройство нельзя удалить из списка синхронизации."));
     if (!m_syncNode)
-        return apply(false, QStringLiteral("Отзыв устройств доступен после подключения синхронизации."));
+        return apply(false, QStringLiteral("Управление сопряжёнными устройствами доступно после подключения синхронизации."));
     QString error;
-    return apply(m_syncNode->revokeDevice(deviceId, &error), error);
+    return apply(m_syncNode->removeDevice(deviceId, &error), error);
 }
 
 void RepositoryAdapter::configureSync(bool automaticSync)
@@ -1013,7 +1016,7 @@ void RepositoryAdapter::configureSync(bool automaticSync)
             } else {
                 const QVector<Device> paired = m_syncNode->pairedDevices();
                 const bool hasPending = std::any_of(paired.cbegin(), paired.cend(), [](const Device &device) {
-                    return !device.revoked && device.hasPendingChanges;
+                    return device.hasPendingChanges;
                 });
                 if (hasPending)
                     scheduleAutomaticSync();
@@ -1113,7 +1116,7 @@ void RepositoryAdapter::runAutomaticSync()
     const QVector<DiscoveredPeer> peers = m_syncNode->discoveredPeers();
     for (const DiscoveredPeer &peer : peers) {
         const auto device = m_sqliteRepository->synchronizationDevice(peer.deviceId);
-        if (device && !device->revoked && !m_activeSynchronizations.contains(peer.deviceId))
+        if (device && !m_activeSynchronizations.contains(peer.deviceId))
             candidates.push_back(peer.deviceId);
     }
     if (candidates.isEmpty())

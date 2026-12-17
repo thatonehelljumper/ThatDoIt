@@ -33,6 +33,7 @@ int main(int argc, char *argv[])
     ThatDoIt::LanSyncNode syncNode(repository);
     ThatDoIt::RepositoryAdapter repositoryAdapter(
         &repository, QStringLiteral(THATDOIT_VERSION), &syncNode);
+    syncNode.setLocalDeviceName(repositoryAdapter.deviceName());
     repositoryAdapter.startNetwork();
 
     QQmlApplicationEngine engine;

@@ -7,8 +7,8 @@ Item {
 
     readonly property bool compact: width < 640
     property string pairingPeerId: ""
-    property string revokeDeviceId: ""
-    property string revokeDeviceName: ""
+    property string removeDeviceId: ""
+    property string removeDeviceName: ""
 
     AppFlickable {
         id: contentFlickable
@@ -202,7 +202,7 @@ Item {
                                 Layout.fillWidth: true
                             }
                             Text {
-                                text: modelData.revoked ? qsTr("Доступ отозван") : modelData.address
+                                text: modelData.address
                                 color: Theme.textMuted
                                 font.pixelSize: 12
                             }
@@ -217,7 +217,7 @@ Item {
                             }
                         }
                         AppButton {
-                            visible: modelData.paired && !modelData.revoked
+                            visible: modelData.paired
                             text: qsTr("Синхронизировать")
                             onClicked: appRepository.synchronizeDevice(modelData.id)
                         }
@@ -240,7 +240,7 @@ Item {
                     implicitHeight: card.implicitHeight + 28
                     radius: Theme.radius
                     color: Theme.surface
-                    border.color: modelData.revoked ? Theme.danger : Theme.border
+                    border.color: Theme.border
                     ColumnLayout {
                         id: card
                         anchors.fill: parent
@@ -248,7 +248,6 @@ Item {
                         spacing: 9
                         AppField {
                             text: modelData.name
-                            enabled: !modelData.revoked
                             Layout.fillWidth: true
                             Accessible.name: qsTr("Название устройства")
                             onEditingFinished: {
@@ -263,7 +262,7 @@ Item {
                         }
                         Text {
                             text: modelData.state
-                            color: modelData.revoked ? Theme.danger : modelData.available ? Theme.success : Theme.textMuted
+                            color: modelData.available ? Theme.success : Theme.textMuted
                             wrapMode: Text.Wrap
                             Layout.fillWidth: true
                         }
@@ -295,19 +294,18 @@ Item {
                             Layout.fillWidth: true
                             AppButton {
                                 text: modelData.active ? qsTr("Передача…") : qsTr("Синхронизировать")
-                                enabled: modelData.available && !modelData.active && !modelData.revoked
+                                enabled: modelData.available && !modelData.active
                                 Layout.fillWidth: true
                                 onClicked: appRepository.synchronizeDevice(modelData.id)
                             }
                             AppButton {
-                                text: modelData.revoked ? qsTr("Доступ отозван") : qsTr("Отозвать")
+                                text: qsTr("Отозвать")
                                 variant: "ghost"
-                                enabled: !modelData.revoked
                                 Layout.fillWidth: true
                                 onClicked: {
-                                    root.revokeDeviceId = modelData.id
-                                    root.revokeDeviceName = modelData.name
-                                    revokeDialog.open()
+                                    root.removeDeviceId = modelData.id
+                                    root.removeDeviceName = modelData.name
+                                    removeDialog.open()
                                 }
                             }
                         }
@@ -365,13 +363,13 @@ Item {
     }
 
     AppDialog {
-        id: revokeDialog
-        title: qsTr("Отозвать доступ?")
-        onAccepted: appRepository.revokeDevice(root.revokeDeviceId)
+        id: removeDialog
+        title: qsTr("Отозвать и удалить устройство?")
+        onAccepted: appRepository.removeDevice(root.removeDeviceId)
         contentItem: ColumnLayout {
             spacing: 12
             Text {
-                text: qsTr("%1 не сможет начать новые сеансы синхронизации. Копии данных, уже полученные этим устройством, останутся на нём.").arg(root.revokeDeviceName)
+                text: qsTr("%1 исчезнет из списка «Мои устройства» и не сможет подключаться без нового сопряжения. Подключить его заново можно будет по коду. Уже полученные этим устройством копии данных останутся на нём.").arg(root.removeDeviceName)
                 color: Theme.text
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
@@ -382,13 +380,13 @@ Item {
                 AppButton {
                     text: qsTr("Отмена")
                     variant: "ghost"
-                    onClicked: revokeDialog.close()
+                    onClicked: removeDialog.close()
                 }
                 Item { Layout.fillWidth: true }
                 AppButton {
-                    text: qsTr("Отозвать")
+                    text: qsTr("Отозвать и удалить")
                     variant: "danger"
-                    onClicked: revokeDialog.accept()
+                    onClicked: removeDialog.accept()
                 }
             }
         }
