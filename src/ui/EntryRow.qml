@@ -93,7 +93,7 @@ Rectangle {
                 implicitHeight: 32
                 Accessible.name: qsTr("Переместить выше")
                 ToolTip.text: Accessible.name
-                ToolTip.visible: hovered
+                ToolTip.visible: pointerHovered
                 onClicked: root.moveRequested(root.item.id, -1)
             }
             AppButton {
@@ -103,7 +103,7 @@ Rectangle {
                 implicitHeight: 32
                 Accessible.name: qsTr("Переместить ниже")
                 ToolTip.text: Accessible.name
-                ToolTip.visible: hovered
+                ToolTip.visible: pointerHovered
                 onClicked: root.moveRequested(root.item.id, 1)
             }
         }

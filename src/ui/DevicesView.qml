@@ -10,7 +10,9 @@ Item {
     property string revokeDeviceId: ""
     property string revokeDeviceName: ""
 
-    Flickable {
+    AppFlickable {
+        id: contentFlickable
+        objectName: "devicesFlickable"
         anchors.fill: parent
         contentHeight: content.implicitHeight + 48
         clip: true

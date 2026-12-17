@@ -152,6 +152,7 @@ ApplicationWindow {
         spacing: 0
 
         NavigationPane {
+            objectName: "desktopNavigation"
             visible: !window.compact
             Layout.preferredWidth: 232
             Layout.fillHeight: true
@@ -294,12 +295,45 @@ ApplicationWindow {
         }
     }
 
+    Item {
+        id: navigationTouchOpenArea
+        objectName: "navigationTouchOpenArea"
+        parent: window.contentItem
+        x: 48
+        z: 100
+        width: 80
+        height: parent.height
+        visible: window.compact && Qt.platform.os === "android" && !navigationDrawer.visible
+        readonly property real openFraction: 0.24
+
+        DragHandler {
+            acceptedDevices: PointerDevice.TouchScreen
+            target: null
+            xAxis.enabled: true
+            yAxis.enabled: false
+            enabled: navigationTouchOpenArea.visible
+            property bool opening: false
+            onActiveChanged: if (!active) opening = false
+            onTranslationChanged: {
+                if (active && !opening
+                    && activeTranslation.x >= navigationDrawer.width * navigationTouchOpenArea.openFraction) {
+                    opening = true
+                    navigationDrawer.open()
+                }
+            }
+        }
+    }
+
     Drawer {
         id: navigationDrawer
+        objectName: "navigationDrawer"
         edge: Qt.LeftEdge
         width: Math.min(window.width * 0.86, 310)
         height: window.height
+        interactive: window.compact && Qt.platform.os === "android" && visible
+        dragMargin: 0
         NavigationPane {
+            objectName: "drawerNavigation"
             anchors.fill: parent
             currentPage: window.currentPage
             currentSpaceId: window.selectedSpaceId

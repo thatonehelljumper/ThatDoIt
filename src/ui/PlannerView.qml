@@ -55,7 +55,7 @@ Item {
         completedCheck.checked = false
     }
 
-    Flickable {
+    AppFlickable {
         anchors.fill: parent
         contentHeight: content.implicitHeight + 48
         clip: true

@@ -39,7 +39,7 @@ Item {
                 : qsTr("Найдено: %1").arg(root.results.length)
             color: Theme.textMuted
         }
-        Flickable {
+        AppFlickable {
             Layout.fillWidth: true
             Layout.fillHeight: true
             contentHeight: resultColumn.implicitHeight

@@ -26,7 +26,7 @@ Item {
     signal quickTaskRequested()
     signal entryRequested(var entryData)
 
-    Flickable {
+    AppFlickable {
         anchors.fill: parent
         contentHeight: content.implicitHeight + 48
         clip: true

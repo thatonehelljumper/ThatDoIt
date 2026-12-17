@@ -48,7 +48,7 @@ Rectangle {
             Layout.fillWidth: true
         }
 
-        Flickable {
+        AppFlickable {
             Layout.fillWidth: true
             Layout.fillHeight: true
             contentHeight: historyColumn.implicitHeight

@@ -153,7 +153,7 @@ Item {
             onTriggered: root.lastCompletedId = ""
         }
 
-        Flickable {
+        AppFlickable {
             Layout.fillWidth: true
             Layout.fillHeight: true
             contentHeight: entriesColumn.implicitHeight

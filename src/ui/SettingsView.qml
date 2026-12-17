@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 Item {
-    Flickable {
+    AppFlickable {
         anchors.fill: parent
         contentHeight: content.implicitHeight + 48
         clip: true

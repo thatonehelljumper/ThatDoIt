@@ -39,7 +39,7 @@ if(ANDROID)
 endif()
 
 foreach(qml_file IN ITEMS
-        Main.qml Theme.qml AppButton.qml AppField.qml AppCheckBox.qml AppSwitch.qml AppComboBox.qml AppScrollBar.qml
+        Main.qml Theme.qml AppButton.qml AppField.qml AppFlickable.qml AppCheckBox.qml AppSwitch.qml AppComboBox.qml AppScrollBar.qml
         NavigationPane.qml EntryRow.qml AttachmentList.qml
         DayView.qml HistoryPanel.qml HomeView.qml PlannerView.qml TaskPanel.qml
         SearchView.qml NotificationsView.qml ConflictView.qml DevicesView.qml SettingsView.qml)
@@ -55,6 +55,7 @@ qt_add_qml_module(ThatDoIt
         src/ui/Theme.qml
         src/ui/AppButton.qml
         src/ui/AppField.qml
+        src/ui/AppFlickable.qml
         src/ui/AppCheckBox.qml
         src/ui/AppSwitch.qml
         src/ui/AppComboBox.qml

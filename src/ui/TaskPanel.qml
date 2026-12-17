@@ -59,7 +59,7 @@ Item {
     }
     Component.onCompleted: loadEntry()
 
-    Flickable {
+    AppFlickable {
         anchors.fill: parent
         contentHeight: content.implicitHeight + 40
         clip: true

@@ -77,9 +77,41 @@ target_link_libraries(thatdoit_ui_appearance_tests PRIVATE
 
 add_test(NAME ui.appearance COMMAND thatdoit_ui_appearance_tests)
 
+add_executable(thatdoit_ui_interaction_tests
+    tst_ui_interaction.cpp
+)
+
+set(interaction_qml_files)
+foreach(qml_file IN ITEMS
+        Main.qml Theme.qml AppButton.qml AppField.qml AppFlickable.qml AppCheckBox.qml AppSwitch.qml AppComboBox.qml AppScrollBar.qml
+        NavigationPane.qml EntryRow.qml AttachmentList.qml
+        DayView.qml HistoryPanel.qml HomeView.qml PlannerView.qml TaskPanel.qml
+        SearchView.qml NotificationsView.qml ConflictView.qml DevicesView.qml SettingsView.qml)
+    set(qml_source "${PROJECT_SOURCE_DIR}/src/ui/${qml_file}")
+    set_source_files_properties("${qml_source}" PROPERTIES QT_RESOURCE_ALIAS "${qml_file}")
+    list(APPEND interaction_qml_files "${qml_source}")
+endforeach()
+set_source_files_properties("${PROJECT_SOURCE_DIR}/src/ui/Theme.qml" PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+
+qt_add_qml_module(thatdoit_ui_interaction_tests
+    URI ThatDoIt
+    VERSION 1.0
+    NO_CACHEGEN
+    QML_FILES ${interaction_qml_files}
+)
+
+target_link_libraries(thatdoit_ui_interaction_tests PRIVATE
+    ThatDoIt::UI
+    Qt6::Test
+    Qt6::Quick
+    Qt6::QuickControls2
+)
+
+add_test(NAME ui.interaction COMMAND thatdoit_ui_interaction_tests)
+
 include("${Qt6Sql_DIR}/Qt6QSQLiteDriverPluginConfig.cmake" OPTIONAL)
 if(TARGET Qt6::QSQLiteDriverPlugin)
-    set_property(TEST storage.domain storage.attachments sync.core sync.lan ui.mock_repository ui.appearance APPEND PROPERTY ENVIRONMENT
+    set_property(TEST storage.domain storage.attachments sync.core sync.lan ui.mock_repository ui.appearance ui.interaction APPEND PROPERTY ENVIRONMENT
         "QT_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::QSQLiteDriverPlugin>/.."
     )
 endif()

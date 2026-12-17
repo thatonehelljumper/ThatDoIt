@@ -60,6 +60,7 @@ Rectangle {
             onClicked: root.navigateRequested("home")
         }
         AppButton {
+            objectName: "notificationsMenuButton"
             text: appRepository.unreadNotifications > 0
                 ? qsTr("Уведомления  ·  %1").arg(appRepository.unreadNotifications)
                 : qsTr("Уведомления")
@@ -113,12 +114,12 @@ Rectangle {
                 implicitWidth: 34
                 implicitHeight: 32
                 ToolTip.text: qsTr("Создать категорию")
-                ToolTip.visible: hovered
+                ToolTip.visible: pointerHovered
                 onClicked: root.createCategoryRequested()
             }
         }
 
-        Flickable {
+        AppFlickable {
             id: categoryFlicker
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -156,7 +157,7 @@ Rectangle {
                             implicitHeight: 32
                             Accessible.name: qsTr("Переименовать %1").arg(modelData.name)
                             ToolTip.text: Accessible.name
-                            ToolTip.visible: hovered
+                            ToolTip.visible: pointerHovered
                             onClicked: root.renameCategoryRequested(modelData.id, modelData.name)
                         }
                     }
