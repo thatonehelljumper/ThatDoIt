@@ -15,7 +15,7 @@ Item {
         contentHeight: content.implicitHeight + 48
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        ScrollBar.vertical: AppScrollBar { policy: ScrollBar.AsNeeded }
 
         ColumnLayout {
             id: content

@@ -6,7 +6,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <QRegularExpression>
 #include <QSettings>
+#include <QStyleHints>
 #include <QTemporaryDir>
 #include <QUdpSocket>
 #include <QtTest>
@@ -503,6 +506,78 @@ private slots:
                 errorNotification = true;
         }
         QVERIFY(errorNotification);
+    }
+
+    void appearanceDefaultsToSystemAndDefaultAccent()
+    {
+        MockAppRepository repository;
+        RepositoryAdapter adapter(&repository, QStringLiteral("test"));
+        QCOMPARE(adapter.themeMode(), QStringLiteral("system"));
+        QCOMPARE(adapter.accentColor(), QStringLiteral("#5856d6"));
+        const QVariantList presets = adapter.accentPresets();
+        QVERIFY(presets.size() >= 5 && presets.size() <= 8);
+        for (const QVariant &value : presets) {
+            const QVariantMap preset = value.toMap();
+            QVERIFY(!preset.value(QStringLiteral("name")).toString().isEmpty());
+            const QString color = preset.value(QStringLiteral("color")).toString();
+            QVERIFY(QRegularExpression(QStringLiteral("^#[0-9a-f]{6}$")).match(color).hasMatch());
+        }
+    }
+
+    void appearanceSettingsPersistAcrossRestarts()
+    {
+        MockAppRepository repository;
+        {
+            RepositoryAdapter adapter(&repository, QStringLiteral("test"));
+            QSignalSpy appearanceSpy(&adapter, &RepositoryAdapter::appearanceChanged);
+            adapter.setThemeMode(QStringLiteral("dark"));
+            adapter.setAccentColor(QStringLiteral("#2B6DE8"));
+            QCOMPARE(adapter.themeMode(), QStringLiteral("dark"));
+            QVERIFY(adapter.effectiveDark());
+            QCOMPARE(adapter.accentColor(), QStringLiteral("#2b6de8"));
+            QVERIFY(appearanceSpy.count() >= 2);
+
+            QSettings settings;
+            QCOMPARE(settings.value(QStringLiteral("appearance/theme_mode")).toString(), QStringLiteral("dark"));
+            QCOMPARE(settings.value(QStringLiteral("appearance/accent_color")).toString(), QStringLiteral("#2b6de8"));
+        }
+        {
+            RepositoryAdapter adapter(&repository, QStringLiteral("test"));
+            QCOMPARE(adapter.themeMode(), QStringLiteral("dark"));
+            QVERIFY(adapter.effectiveDark());
+            QCOMPARE(adapter.accentColor(), QStringLiteral("#2b6de8"));
+
+            adapter.setThemeMode(QStringLiteral("light"));
+            QVERIFY(!adapter.effectiveDark());
+        }
+        {
+            RepositoryAdapter adapter(&repository, QStringLiteral("test"));
+            QCOMPARE(adapter.themeMode(), QStringLiteral("light"));
+            QVERIFY(!adapter.effectiveDark());
+        }
+    }
+
+    void appearanceValidatesStoredAndAssignedValues()
+    {
+        QSettings settings;
+        settings.setValue(QStringLiteral("appearance/theme_mode"), QStringLiteral("neon"));
+        settings.setValue(QStringLiteral("appearance/accent_color"), QStringLiteral("purple"));
+        settings.sync();
+
+        MockAppRepository repository;
+        RepositoryAdapter adapter(&repository, QStringLiteral("test"));
+        QCOMPARE(adapter.themeMode(), QStringLiteral("system"));
+        QCOMPARE(adapter.accentColor(), QStringLiteral("#5856d6"));
+
+        adapter.setThemeMode(QStringLiteral("dark"));
+        adapter.setThemeMode(QStringLiteral("invalid"));
+        QCOMPARE(adapter.themeMode(), QStringLiteral("dark"));
+        adapter.setAccentColor(QStringLiteral("#0D7F74"));
+        adapter.setAccentColor(QStringLiteral("#12345"));
+        adapter.setAccentColor(QStringLiteral("#12345678"));
+        adapter.setAccentColor(QStringLiteral("teal"));
+        QCOMPARE(adapter.accentColor(), QStringLiteral("#0d7f74"));
+        QCOMPARE(settings.value(QStringLiteral("appearance/accent_color")).toString(), QStringLiteral("#0d7f74"));
     }
 
     void automaticSynchronizationFollowsLocalChanges()

@@ -59,7 +59,7 @@ Item {
         anchors.fill: parent
         contentHeight: content.implicitHeight + 48
         clip: true
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        ScrollBar.vertical: AppScrollBar { policy: ScrollBar.AsNeeded }
 
         ColumnLayout {
             id: content
@@ -112,7 +112,7 @@ Item {
                         ColumnLayout {
                             Layout.fillWidth: true
                             Text { text: qsTr("Пространство"); color: Theme.textMuted; font.pixelSize: 12 }
-                            ComboBox {
+                            AppComboBox {
                                 id: spaceCombo
                                 model: root.spacesModel
                                 textRole: "name"
@@ -128,7 +128,7 @@ Item {
                         ColumnLayout {
                             Layout.fillWidth: true
                             Text { text: qsTr("Тип записи"); color: Theme.textMuted; font.pixelSize: 12 }
-                            ComboBox {
+                            AppComboBox {
                                 id: kindCombo
                                 model: [qsTr("Обычный пункт"), qsTr("Полноценная задача")]
                                 Layout.fillWidth: true
@@ -160,9 +160,10 @@ Item {
                         placeholderText: qsTr("Описание (необязательно)")
                         Layout.fillWidth: true
                     }
-                    CheckBox {
+                    AppCheckBox {
                         id: completedCheck
                         text: qsTr("Сразу отметить выполненной")
+                        Layout.fillWidth: true
                     }
                     Text {
                         visible: root.status !== ""

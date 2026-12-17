@@ -7,7 +7,7 @@ TextField {
     color: Theme.text
     placeholderTextColor: Theme.textFaint
     selectionColor: Theme.accent
-    selectedTextColor: "#ffffff"
+    selectedTextColor: Theme.accentForeground
     selectByMouse: true
     font.pixelSize: 14
     leftPadding: 12
@@ -19,6 +19,6 @@ TextField {
         radius: Theme.radiusSmall
         color: control.enabled ? Theme.surface : Theme.surfaceMuted
         border.width: control.activeFocus ? 2 : 1
-        border.color: control.activeFocus ? Theme.accent : Theme.border
+        border.color: control.activeFocus ? Theme.accent : (control.hovered ? Theme.textMuted : Theme.border)
     }
 }

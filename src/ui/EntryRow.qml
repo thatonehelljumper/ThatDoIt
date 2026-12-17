@@ -32,7 +32,7 @@ Rectangle {
             width: parent.width
             spacing: 8
 
-            CheckBox {
+            AppCheckBox {
                 checked: root.item.completed
                 padding: 2
                 Accessible.name: root.item.completed ? qsTr("Вернуть запись") : qsTr("Выполнить запись")
@@ -116,7 +116,7 @@ Rectangle {
                 spacing: 8
 
                 Item { width: 26; Layout.fillHeight: true }
-                CheckBox {
+                AppCheckBox {
                     checked: modelData.completed
                     padding: 2
                     Accessible.name: modelData.text

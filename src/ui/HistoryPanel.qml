@@ -53,7 +53,7 @@ Rectangle {
             Layout.fillHeight: true
             contentHeight: historyColumn.implicitHeight
             clip: true
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: AppScrollBar { policy: ScrollBar.AsNeeded }
 
             ColumnLayout {
                 id: historyColumn

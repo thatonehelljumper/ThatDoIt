@@ -70,6 +70,7 @@ android-build/
 .kimi-verify/
 docs/mvp.local.md
 docs/agent-tasks.local.md
+docs/*.local.md
 
 # ===== Локальные данные приложения (не коммитим!) =====
 hub/data/

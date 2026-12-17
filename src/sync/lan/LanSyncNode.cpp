@@ -896,6 +896,7 @@ LanSyncNode::LanSyncNode(SqliteRepository &repository, QObject *parent)
     : QObject(parent)
     , m_repository(repository)
     , m_localDeviceName(deviceName())
+    , m_announcementId(createId())
 {
 }
 
@@ -1029,6 +1030,7 @@ void LanSyncNode::announceNow()
 {
     if (!m_discoverySocket || !m_server)
         return;
+    ++m_announcementSequence;
     const QByteArray announcement = QJsonDocument(QJsonObject{
         {QStringLiteral("service"), QStringLiteral("thatdoit-lan")},
         {QStringLiteral("protocol_version"), 1},
@@ -1036,6 +1038,8 @@ void LanSyncNode::announceNow()
         {QStringLiteral("port"), m_server->serverPort()},
         {QStringLiteral("key_fingerprint"), m_identity.fingerprint()},
         {QStringLiteral("pairing_available"), !m_pairingCode.isEmpty()},
+        {QStringLiteral("announcement_id"), m_announcementId},
+        {QStringLiteral("announcement_sequence"), QString::number(m_announcementSequence)},
     }).toJson(QJsonDocument::Compact);
     m_discoverySocket->writeDatagram(announcement, QHostAddress::Broadcast, m_config.discoveryPort);
     m_discoverySocket->writeDatagram(announcement, QHostAddress::LocalHost, m_config.discoveryPort);
@@ -1063,6 +1067,14 @@ void LanSyncNode::readDiscovery()
             || port <= 0 || port > 65535 || fingerprint.size() != 64) {
             continue;
         }
+        const QString announcementId = object.value(QStringLiteral("announcement_id")).toString();
+        const QString sequenceText = object.value(QStringLiteral("announcement_sequence")).toString();
+        bool sequenceOk = false;
+        const quint64 announcementSequence = sequenceText.toULongLong(&sequenceOk);
+        if ((!announcementId.isEmpty() && (!isValidId(announcementId) || !sequenceOk || announcementSequence == 0))
+            || (announcementId.isEmpty() && !sequenceText.isEmpty())) {
+            continue;
+        }
         DiscoveredPeer peer;
         peer.deviceId = deviceId;
         peer.address = address;
@@ -1070,9 +1082,19 @@ void LanSyncNode::readDiscovery()
         peer.keyFingerprint = fingerprint;
         peer.lastSeenAt = QDateTime::currentDateTimeUtc();
         peer.pairingAvailable = object.value(QStringLiteral("pairing_available")).toBool();
-        const bool isNew = !m_discoveredPeers.contains(deviceId);
+        peer.announcementId = announcementId;
+        peer.announcementSequence = announcementSequence;
+        const auto previous = m_discoveredPeers.constFind(deviceId);
+        const bool isNew = previous == m_discoveredPeers.cend();
+        if (!isNew && !announcementId.isEmpty() && previous->announcementId == announcementId
+            && announcementSequence <= previous->announcementSequence) {
+            continue;
+        }
+        const bool changed = isNew || previous->pairingAvailable != peer.pairingAvailable
+            || previous->address != peer.address || previous->port != peer.port
+            || previous->keyFingerprint != peer.keyFingerprint;
         m_discoveredPeers.insert(deviceId, peer);
-        if (isNew)
+        if (changed)
             emit discoveredPeersChanged();
     }
 }

@@ -25,6 +25,38 @@ ApplicationWindow {
     readonly property bool rightAreaVisible: showThirdArea &&
         (selectedTaskId !== "" || currentPage === "diary" || currentPage === "category")
 
+    Binding {
+        target: Theme
+        property: "dark"
+        value: appRepository.effectiveDark
+        restoreMode: Binding.RestoreNone
+    }
+    Binding {
+        target: Theme
+        property: "accentColor"
+        value: appRepository.accentColor
+        restoreMode: Binding.RestoreNone
+    }
+
+    palette.window: Theme.surface
+    palette.windowText: Theme.text
+    palette.base: Theme.surface
+    palette.alternateBase: Theme.surfaceMuted
+    palette.text: Theme.text
+    palette.button: Theme.surface
+    palette.buttonText: Theme.text
+    palette.highlight: Theme.accent
+    palette.highlightedText: Theme.accentForeground
+    palette.toolTipBase: Theme.surfaceMuted
+    palette.toolTipText: Theme.text
+    palette.placeholderText: Theme.textFaint
+    palette.mid: Theme.textFaint
+    palette.dark: Theme.textMuted
+    palette.shadow: "#000000"
+    palette.disabled.text: Theme.textFaint
+    palette.disabled.buttonText: Theme.textFaint
+    palette.disabled.windowText: Theme.textFaint
+
     function today() {
         return Qt.formatDate(new Date(), "yyyy-MM-dd")
     }
@@ -333,7 +365,7 @@ ApplicationWindow {
                 color: Theme.textMuted
                 font.pixelSize: 12
             }
-            ComboBox {
+            AppComboBox {
                 id: categoryScope
                 Layout.fillWidth: true
                 enabled: categoryDialog.editingSpaceId === ""

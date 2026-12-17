@@ -27,6 +27,11 @@ class RepositoryAdapter final : public QObject
     Q_PROPERTY(QString profileName READ profileName WRITE setProfileName NOTIFY settingsChanged)
     Q_PROPERTY(QString deviceName READ deviceName WRITE setDeviceName NOTIFY settingsChanged)
     Q_PROPERTY(bool showCompleted READ showCompleted WRITE setShowCompleted NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeMode READ themeMode WRITE setThemeMode NOTIFY appearanceChanged)
+    Q_PROPERTY(bool effectiveDark READ effectiveDark NOTIFY appearanceChanged)
+    Q_PROPERTY(QString systemColorScheme READ systemColorScheme NOTIFY appearanceChanged)
+    Q_PROPERTY(QString accentColor READ accentColor WRITE setAccentColor NOTIFY appearanceChanged)
+    Q_PROPERTY(QVariantList accentPresets READ accentPresets CONSTANT)
     Q_PROPERTY(QVariantList notifications READ notifications NOTIFY syncStateChanged)
     Q_PROPERTY(QVariantList devices READ devices NOTIFY syncStateChanged)
     Q_PROPERTY(QVariantList discoveredDevices READ discoveredDevices NOTIFY syncStateChanged)
@@ -50,6 +55,11 @@ public:
     [[nodiscard]] QString profileName() const { return m_profileName; }
     [[nodiscard]] QString deviceName() const { return m_deviceName; }
     [[nodiscard]] bool showCompleted() const { return m_showCompleted; }
+    [[nodiscard]] QString themeMode() const { return m_themeMode; }
+    [[nodiscard]] bool effectiveDark() const { return m_effectiveDark; }
+    [[nodiscard]] QString systemColorScheme() const;
+    [[nodiscard]] QString accentColor() const { return m_accentColor; }
+    [[nodiscard]] QVariantList accentPresets() const;
     [[nodiscard]] QVariantList notifications() const;
     [[nodiscard]] QVariantList devices() const;
     [[nodiscard]] QVariantList discoveredDevices() const;
@@ -64,6 +74,8 @@ public:
     void setProfileName(const QString &value);
     void setDeviceName(const QString &value);
     void setShowCompleted(bool value);
+    void setThemeMode(const QString &value);
+    void setAccentColor(const QString &value);
 
     Q_INVOKABLE QVariantList spaces() const;
     Q_INVOKABLE QString diarySpaceId() const;
@@ -120,6 +132,7 @@ signals:
     void revisionChanged();
     void lastErrorChanged();
     void settingsChanged();
+    void appearanceChanged();
     void syncStateChanged();
 
 private:
@@ -149,6 +162,7 @@ private:
     void scheduleAutomaticSync();
     void runAutomaticSync();
     bool apply(bool success, const QString &error);
+    bool updateEffectiveDark();
     void bumpRevision();
 
     IAppRepository *m_repository;
@@ -159,6 +173,9 @@ private:
     QString m_profileName = QStringLiteral("Николай");
     QString m_deviceName = QStringLiteral("Этот компьютер");
     bool m_showCompleted = false;
+    QString m_themeMode = QStringLiteral("system");
+    bool m_effectiveDark = false;
+    QString m_accentColor = QStringLiteral("#5856d6");
     int m_revision = 0;
     Device m_currentDevice;
     QVector<Notification> m_notifications;

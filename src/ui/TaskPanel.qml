@@ -63,7 +63,7 @@ Item {
         anchors.fill: parent
         contentHeight: content.implicitHeight + 40
         clip: true
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        ScrollBar.vertical: AppScrollBar { policy: ScrollBar.AsNeeded }
 
         ColumnLayout {
             id: content
@@ -96,7 +96,7 @@ Item {
                 }
             }
 
-            CheckBox {
+            AppCheckBox {
                 text: root.itemData.completed ? qsTr("Выполнена") : qsTr("Отметить выполненной")
                 checked: !!root.itemData.completed
                 onClicked: appRepository.setEntryCompleted(root.entryId, checked)
@@ -127,6 +127,8 @@ Item {
                         placeholderText: qsTr("Добавьте подробности…")
                         placeholderTextColor: Theme.textFaint
                         color: Theme.text
+                        selectionColor: Theme.accent
+                        selectedTextColor: Theme.accentForeground
                         wrapMode: TextArea.Wrap
                         selectByMouse: true
                         font.pixelSize: 14
@@ -205,7 +207,7 @@ Item {
                 delegate: RowLayout {
                     required property var modelData
                     Layout.fillWidth: true
-                    CheckBox {
+                    AppCheckBox {
                         checked: modelData.completed
                         onClicked: appRepository.setEntryCompleted(modelData.id, checked)
                     }

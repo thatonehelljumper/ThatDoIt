@@ -30,7 +30,7 @@ Item {
         anchors.fill: parent
         contentHeight: content.implicitHeight + 48
         clip: true
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        ScrollBar.vertical: AppScrollBar { policy: ScrollBar.AsNeeded }
 
         ColumnLayout {
             id: content
@@ -58,7 +58,7 @@ Item {
                 Layout.fillWidth: true
                 implicitHeight: summaryRow.implicitHeight + 36
                 radius: Theme.radiusLarge
-                color: Theme.accent
+                color: Theme.heroBackground
 
                 RowLayout {
                     id: summaryRow
@@ -69,12 +69,12 @@ Item {
                         Layout.fillWidth: true
                         Text {
                             text: qsTr("Сегодня")
-                            color: "#dad9ff"
+                            color: Theme.withAlpha(Theme.heroForeground, 0.85)
                             font.pixelSize: 13
                         }
                         Text {
                             text: qsTr("Выполнено %1 из %2").arg(root.todaySummary.completed).arg(root.todaySummary.total)
-                            color: "white"
+                            color: Theme.heroForeground
                             font.pixelSize: 24
                             font.bold: true
                         }
@@ -82,7 +82,7 @@ Item {
                             text: root.todaySummary.total === root.todaySummary.completed && root.todaySummary.total > 0
                                 ? qsTr("Все записи выполнены — отличная работа!")
                                 : qsTr("Двигайтесь в своём темпе, по одному пункту.")
-                            color: "#e6e5ff"
+                            color: Theme.withAlpha(Theme.heroForeground, 0.9)
                             wrapMode: Text.Wrap
                             Layout.fillWidth: true
                         }

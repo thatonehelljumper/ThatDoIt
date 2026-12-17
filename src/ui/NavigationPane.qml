@@ -38,7 +38,7 @@ Rectangle {
                 Text {
                     anchors.centerIn: parent
                     text: "✓"
-                    color: "white"
+                    color: Theme.accentForeground
                     font.pixelSize: 21
                     font.bold: true
                 }
@@ -126,7 +126,7 @@ Rectangle {
             contentHeight: categoryColumn.implicitHeight
             clip: true
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: AppScrollBar { policy: ScrollBar.AsNeeded }
 
             ColumnLayout {
                 id: categoryColumn

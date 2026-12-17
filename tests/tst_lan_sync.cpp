@@ -5,6 +5,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QUdpSocket>
@@ -191,6 +193,77 @@ private slots:
         QVERIFY(second.repository->createEntry(privateEntry));
         QVERIFY(!first.network->synchronizeWith(second.peer(), &first.error));
         QVERIFY(!first.repository->entry(privateEntry.id));
+    }
+
+    void pairingAvailabilityTracksRapidChanges()
+    {
+        Node first(FirstId);
+        Node second(SecondId);
+        QVERIFY(first.open());
+        QVERIFY(second.open());
+        QUdpSocket reservation;
+        QVERIFY(reservation.bind(QHostAddress::LocalHost, 0));
+        const quint16 discoveryPort = reservation.localPort();
+        reservation.close();
+        QVERIFY2(first.start(true, discoveryPort), qPrintable(first.error));
+        QVERIFY2(second.start(true, discoveryPort), qPrintable(second.error));
+        QTRY_VERIFY_WITH_TIMEOUT(!first.network->discoveredPeers().isEmpty(), 10000);
+        QSignalSpy changes(first.network.get(), &LanSyncNode::discoveredPeersChanged);
+
+        for (int iteration = 0; iteration < 6; ++iteration) {
+            int previousCount = changes.count();
+            QVERIFY(!second.network->beginPairing(&second.error).isEmpty());
+            QTRY_VERIFY_WITH_TIMEOUT(changes.count() > previousCount, 5000);
+            QTRY_VERIFY_WITH_TIMEOUT(first.network->discoveredPeers().front().pairingAvailable, 5000);
+
+            previousCount = changes.count();
+            second.network->cancelPairing();
+            QTRY_VERIFY_WITH_TIMEOUT(changes.count() > previousCount, 5000);
+            QTRY_VERIFY_WITH_TIMEOUT(!first.network->discoveredPeers().front().pairingAvailable, 5000);
+        }
+    }
+
+    void discoveryRejectsOutOfOrderPairingState()
+    {
+        Node node(FirstId);
+        QVERIFY(node.open());
+        QUdpSocket reservation;
+        QVERIFY(reservation.bind(QHostAddress::LocalHost, 0));
+        const quint16 discoveryPort = reservation.localPort();
+        reservation.close();
+        QVERIFY2(node.start(true, discoveryPort), qPrintable(node.error));
+
+        QUdpSocket sender;
+        const QString sessionId = createId();
+        auto announce = [&](quint64 sequence, bool pairingAvailable, const QString &instance) {
+            const QByteArray payload = QJsonDocument(QJsonObject{
+                {QStringLiteral("service"), QStringLiteral("thatdoit-lan")},
+                {QStringLiteral("protocol_version"), 1},
+                {QStringLiteral("device_id"), ThirdId},
+                {QStringLiteral("port"), 45000},
+                {QStringLiteral("key_fingerprint"), QString(64, QLatin1Char('a'))},
+                {QStringLiteral("pairing_available"), pairingAvailable},
+                {QStringLiteral("announcement_id"), instance},
+                {QStringLiteral("announcement_sequence"), QString::number(sequence)},
+            }).toJson(QJsonDocument::Compact);
+            QVERIFY(sender.writeDatagram(payload, QHostAddress::LocalHost, discoveryPort) == payload.size());
+        };
+
+        announce(2, false, sessionId);
+        QTRY_VERIFY_WITH_TIMEOUT(!node.network->discoveredPeers().isEmpty(), 5000);
+        QVERIFY(!node.network->discoveredPeers().front().pairingAvailable);
+        announce(1, true, sessionId);
+        QTest::qWait(100);
+        QVERIFY(!node.network->discoveredPeers().front().pairingAvailable);
+
+        announce(3, true, sessionId);
+        QTRY_VERIFY_WITH_TIMEOUT(node.network->discoveredPeers().front().pairingAvailable, 5000);
+        announce(3, false, sessionId);
+        QTest::qWait(100);
+        QVERIFY(node.network->discoveredPeers().front().pairingAvailable);
+
+        announce(1, false, createId());
+        QTRY_VERIFY_WITH_TIMEOUT(!node.network->discoveredPeers().front().pairingAvailable, 5000);
     }
 
     void pairedNodesExchangeChangesInBothDirections()

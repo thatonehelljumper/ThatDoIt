@@ -4,8 +4,10 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Network)
 add_library(thatdoit_platform STATIC
     ImagePicker.h
     SelfSignedCertificate.h
+    SystemTheme.h
     ImagePicker.cpp
     SelfSignedCertificate.cpp
+    SystemTheme.cpp
 )
 add_library(ThatDoIt::Platform ALIAS thatdoit_platform)
 

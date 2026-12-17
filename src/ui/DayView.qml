@@ -115,7 +115,7 @@ Item {
                 font.pixelSize: 13
                 Layout.fillWidth: true
             }
-            Switch {
+            AppSwitch {
                 checked: appRepository.showCompleted
                 Accessible.name: qsTr("Показать выполненные")
                 onClicked: appRepository.showCompleted = checked
@@ -159,7 +159,7 @@ Item {
             contentHeight: entriesColumn.implicitHeight
             clip: true
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: AppScrollBar { policy: ScrollBar.AsNeeded }
 
             Column {
                 id: entriesColumn

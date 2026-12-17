@@ -2,6 +2,7 @@
 
 #include "core/Validation.h"
 #include "platform/ImagePicker.h"
+#include "platform/SystemTheme.h"
 #include "storage/SqliteRepository.h"
 #include "sync/SyncProtocol.h"
 #include "sync/lan/LanSyncNode.h"
@@ -10,10 +11,28 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSettings>
+#include <QStyleHints>
 #include <algorithm>
 
 namespace ThatDoIt {
+
+namespace {
+
+bool isValidThemeMode(const QString &value)
+{
+    return value == QLatin1String("system") || value == QLatin1String("light") || value == QLatin1String("dark");
+}
+
+QString normalizeAccentColor(const QString &value)
+{
+    static const QRegularExpression pattern(QStringLiteral("^#[0-9a-fA-F]{6}$"));
+    const QString cleaned = value.trimmed();
+    return pattern.match(cleaned).hasMatch() ? cleaned.toLower() : QString();
+}
+
+} // namespace
 
 RepositoryAdapter::RepositoryAdapter(
     IAppRepository *repository, QString applicationVersion, LanSyncNode *syncNode,
@@ -49,6 +68,26 @@ RepositoryAdapter::RepositoryAdapter(
     m_profileName = settings.value(QStringLiteral("profile/name"), m_profileName).toString();
     m_deviceName = settings.value(QStringLiteral("device/name"), m_deviceName).toString();
     m_showCompleted = settings.value(QStringLiteral("view/show_completed"), false).toBool();
+    const QString storedThemeMode = settings.value(QStringLiteral("appearance/theme_mode"), m_themeMode).toString();
+    if (isValidThemeMode(storedThemeMode))
+        m_themeMode = storedThemeMode;
+    const QString storedAccent = normalizeAccentColor(
+        settings.value(QStringLiteral("appearance/accent_color"), m_accentColor).toString());
+    if (!storedAccent.isEmpty())
+        m_accentColor = storedAccent;
+    updateEffectiveDark();
+    if (auto *application = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
+        connect(application->styleHints(), &QStyleHints::colorSchemeChanged, this,
+            [this](Qt::ColorScheme) {
+                if (updateEffectiveDark())
+                    emit appearanceChanged();
+            });
+        connect(application, &QGuiApplication::applicationStateChanged, this,
+            [this](Qt::ApplicationState state) {
+                if (state == Qt::ApplicationActive && updateEffectiveDark())
+                    emit appearanceChanged();
+            });
+    }
     const QStringList readConflicts = settings.value(QStringLiteral("notifications/read_conflicts")).toStringList();
     for (const QString &id : readConflicts)
         m_readConflictIds.insert(id);
@@ -73,6 +112,38 @@ QString RepositoryAdapter::storageDescription() const
     if (m_sqliteRepository && m_sqliteRepository->isOpen())
         return QStringLiteral("SQLite · %1").arg(m_sqliteRepository->databasePath());
     return QStringLiteral("Временный репозиторий · память текущего запуска");
+}
+
+QString RepositoryAdapter::systemColorScheme() const
+{
+    switch (querySystemColorScheme()) {
+    case Qt::ColorScheme::Light:
+        return QStringLiteral("light");
+    case Qt::ColorScheme::Dark:
+        return QStringLiteral("dark");
+    default:
+        return QStringLiteral("unknown");
+    }
+}
+
+QVariantList RepositoryAdapter::accentPresets() const
+{
+    return {
+        QVariantMap{{QStringLiteral("id"), QStringLiteral("indigo")},
+            {QStringLiteral("name"), tr("Индиго")}, {QStringLiteral("color"), QStringLiteral("#5856d6")}},
+        QVariantMap{{QStringLiteral("id"), QStringLiteral("blue")},
+            {QStringLiteral("name"), tr("Синий")}, {QStringLiteral("color"), QStringLiteral("#2b6de8")}},
+        QVariantMap{{QStringLiteral("id"), QStringLiteral("teal")},
+            {QStringLiteral("name"), tr("Бирюзовый")}, {QStringLiteral("color"), QStringLiteral("#0d7f74")}},
+        QVariantMap{{QStringLiteral("id"), QStringLiteral("green")},
+            {QStringLiteral("name"), tr("Зелёный")}, {QStringLiteral("color"), QStringLiteral("#257a43")}},
+        QVariantMap{{QStringLiteral("id"), QStringLiteral("amber")},
+            {QStringLiteral("name"), tr("Янтарный")}, {QStringLiteral("color"), QStringLiteral("#b4690e")}},
+        QVariantMap{{QStringLiteral("id"), QStringLiteral("red")},
+            {QStringLiteral("name"), tr("Красный")}, {QStringLiteral("color"), QStringLiteral("#c42b3a")}},
+        QVariantMap{{QStringLiteral("id"), QStringLiteral("magenta")},
+            {QStringLiteral("name"), tr("Пурпурный")}, {QStringLiteral("color"), QStringLiteral("#a93b82")}},
+    };
 }
 
 QVariantList RepositoryAdapter::notifications() const
@@ -300,6 +371,33 @@ void RepositoryAdapter::setShowCompleted(bool value)
     QSettings settings;
     settings.setValue(QStringLiteral("view/show_completed"), m_showCompleted);
     settings.sync();
+    emit settingsChanged();
+}
+
+void RepositoryAdapter::setThemeMode(const QString &value)
+{
+    const QString normalized = value.trimmed().toLower();
+    if (!isValidThemeMode(normalized) || m_themeMode == normalized)
+        return;
+    m_themeMode = normalized;
+    QSettings settings;
+    settings.setValue(QStringLiteral("appearance/theme_mode"), m_themeMode);
+    settings.sync();
+    updateEffectiveDark();
+    emit appearanceChanged();
+    emit settingsChanged();
+}
+
+void RepositoryAdapter::setAccentColor(const QString &value)
+{
+    const QString normalized = normalizeAccentColor(value);
+    if (normalized.isEmpty() || m_accentColor == normalized)
+        return;
+    m_accentColor = normalized;
+    QSettings settings;
+    settings.setValue(QStringLiteral("appearance/accent_color"), m_accentColor);
+    settings.sync();
+    emit appearanceChanged();
     emit settingsChanged();
 }
 
@@ -1047,6 +1145,17 @@ bool RepositoryAdapter::apply(bool success, const QString &error)
         emit lastErrorChanged();
     }
     return success;
+}
+
+bool RepositoryAdapter::updateEffectiveDark()
+{
+    const Qt::ColorScheme scheme = querySystemColorScheme();
+    const bool dark = m_themeMode == QLatin1String("dark")
+        || (m_themeMode == QLatin1String("system") && scheme == Qt::ColorScheme::Dark);
+    if (m_effectiveDark == dark)
+        return false;
+    m_effectiveDark = dark;
+    return true;
 }
 
 void RepositoryAdapter::bumpRevision()

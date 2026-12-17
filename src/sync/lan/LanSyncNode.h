@@ -26,6 +26,8 @@ struct DiscoveredPeer
     QString keyFingerprint;
     QDateTime lastSeenAt;
     bool pairingAvailable = false;
+    QString announcementId;
+    quint64 announcementSequence = 0;
 };
 
 struct PairingRequest
@@ -109,6 +111,8 @@ private:
     QList<Session *> m_retiredSessions;
     QHash<Id, DiscoveredPeer> m_discoveredPeers;
     QString m_localDeviceName;
+    QString m_announcementId;
+    quint64 m_announcementSequence = 0;
     QString m_pairingCode;
     QDateTime m_pairingCodeExpiresAt;
     int m_pairingFailures = 0;

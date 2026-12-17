@@ -44,7 +44,7 @@ Item {
             Layout.fillHeight: true
             contentHeight: resultColumn.implicitHeight
             clip: true
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: AppScrollBar { policy: ScrollBar.AsNeeded }
             Column {
                 id: resultColumn
                 width: parent.width
