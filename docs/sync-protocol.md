@@ -86,6 +86,7 @@ entry.create
 entry.set_text
 entry.set_description
 entry.set_date
+entry.set_time
 entry.set_position
 entry.set_completed
 entry.set_parent

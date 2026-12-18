@@ -4,9 +4,9 @@
 
 namespace ThatDoIt {
 
-// Системные жесты Android для выдвижных панелей: резервирование краевых полос
-// под свайпы панелей (API 29+) и перехват кнопки/жеста «назад», когда открыта
-// хотя бы одна панель. Вне Android методы — безопасный no-op.
+// Системные жесты Android: резервирование краевых полос под свайпы панелей
+// (API 29+) и передача кнопки/жеста «назад» в иерархию навигации Main.qml.
+// Вне Android методы — безопасный no-op.
 class AndroidGestures : public QObject
 {
     Q_OBJECT
@@ -21,6 +21,7 @@ public:
     // leftEnabled / rightEnabled — резервировать ли левую и правую полосы
     // шириной edgeWidthDp под жесты открытия панелей вместо системного «назад».
     Q_INVOKABLE void setEdgeSwipeZones(bool leftEnabled, bool rightEnabled, int edgeWidthDp);
+    Q_INVOKABLE void moveToBackground();
 
 signals:
     void backEnabledChanged();

@@ -1377,6 +1377,37 @@ bool SqliteRepository::setEntryDate(const Id &entryId, const QDate &date, QStrin
     return accept(errorMessage);
 }
 
+bool SqliteRepository::setEntryTime(const Id &entryId, const QTime &time, QString *errorMessage)
+{
+    if (!isOpen())
+        return reject(errorMessage, QStringLiteral("Repository is not open."));
+    const auto current = entryRecord(entryId, false);
+    if (!current)
+        return reject(errorMessage, QStringLiteral("Entry does not exist or is deleted."));
+    if (current->kind != Entry::Kind::Task || !current->isTopLevel())
+        return reject(errorMessage, QStringLiteral("Only a top-level task has a time."));
+    if ((!time.isNull() && !time.isValid())
+            || (!time.isNull() && (time.second() != 0 || time.msec() != 0)))
+        return reject(errorMessage, QStringLiteral("Entry time must use HH:mm."));
+    if (current->time == time && current->time.isNull() == time.isNull())
+        return accept(errorMessage);
+
+    Transaction transaction(m_db);
+    if (!transaction.start(errorMessage))
+        return false;
+    if (!executeSql(m_db, QStringLiteral("UPDATE entries SET time = ? WHERE id = ?"),
+            {nullableTime(time), entryId}, errorMessage)
+        || !appendLocalInTransaction(makeLocalOperation(current->spaceId, entryId,
+            QStringLiteral("entry.set_time"),
+            QJsonObject{{QStringLiteral("time"), time.isNull()
+                    ? QJsonValue(QJsonValue::Null) : QJsonValue(timeToDb(time))}}, utcNow()), errorMessage)
+        || !transaction.commit(errorMessage)) {
+        return false;
+    }
+    emit entriesChanged(current->spaceId, current->date);
+    return accept(errorMessage);
+}
+
 bool SqliteRepository::setEntryPosition(
     const Id &entryId, qint64 position, QString *errorMessage)
 {
@@ -2947,6 +2978,19 @@ bool SqliteRepository::materializeOperation(const Operation &operation, QString 
             return reject(errorMessage, QStringLiteral("Remote entry date is invalid."));
         return executeSql(m_db, QStringLiteral("UPDATE entries SET date = ? WHERE id = ?"),
             {date.toString(Qt::ISODate), operation.entityId}, errorMessage);
+    }
+    if (operation.type == QStringLiteral("entry.set_time")) {
+        if (current->kind != Entry::Kind::Task || !current->isTopLevel())
+            return reject(errorMessage, QStringLiteral("Remote time target is not a top-level task."));
+        const QJsonValue value = operation.payload.value(QStringLiteral("time"));
+        if (!value.isNull() && !value.isString())
+            return reject(errorMessage, QStringLiteral("Remote entry time is invalid."));
+        const QTime time = value.isNull() ? QTime() : timeFromDb(value.toString());
+        if ((!value.isNull() && !time.isValid())
+                || (!time.isNull() && (time.second() != 0 || time.msec() != 0)))
+            return reject(errorMessage, QStringLiteral("Remote entry time must use HH:mm."));
+        return executeSql(m_db, QStringLiteral("UPDATE entries SET time = ? WHERE id = ?"),
+            {nullableTime(time), operation.entityId}, errorMessage);
     }
     if (operation.type == QStringLiteral("entry.set_position")) {
         const auto position = numericPosition(operation.payload, errorMessage);

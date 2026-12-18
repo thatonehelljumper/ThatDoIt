@@ -179,7 +179,7 @@ ApplicationWindow {
         const isAndroid = Qt.platform.os === "android"
         const navClosed = !navigationDrawer.openLatch && !navigationDrawer.settling
         const histClosed = !historyDrawer.openLatch && !historyDrawer.settling
-        androidGestures.backEnabled = navigationDrawer.position > 0 || historyDrawer.position > 0
+        androidGestures.backEnabled = isAndroid || navigationDrawer.position > 0 || historyDrawer.position > 0
         androidGestures.setEdgeSwipeZones(
             isAndroid && window.compact && navClosed,
             isAndroid && !window.showThirdArea && window.hasHistoryPage && navClosed && histClosed,
@@ -191,6 +191,35 @@ ApplicationWindow {
             historyDrawer.close()
         else if (navigationDrawer.position > 0)
             navigationDrawer.close()
+    }
+
+    function closeTopPopup() {
+        return DialogStack.closeTop()
+    }
+
+    function handleBackPressed() {
+        if (closeTopPopup()) return
+        if (navigationDrawer.position > 0 || historyDrawer.position > 0) {
+            closeTopDrawer()
+            return
+        }
+        if (selectedTaskId !== "") {
+            selectedTaskId = ""
+            return
+        }
+        if (currentPage === "conflict") {
+            navigate("notifications")
+            return
+        }
+        if (currentPage !== "home") {
+            navigate("home")
+            return
+        }
+        if (Qt.platform.os === "android" && typeof androidGestures !== "undefined" && androidGestures) {
+            androidGestures.moveToBackground()
+            return
+        }
+        window.close()
     }
 
     onCompactChanged: window.applySystemBars()
@@ -485,6 +514,7 @@ ApplicationWindow {
 
     AppDialog {
         id: categoryDialog
+        objectName: "categoryDialog"
         property string editingSpaceId: ""
         property alias categoryName: categoryNameField.text
         title: editingSpaceId ? qsTr("Переименовать категорию") : qsTr("Новая категория")
@@ -593,6 +623,7 @@ ApplicationWindow {
     onClosing: function(close) {
         searchView.deactivate()
         Qt.inputMethod.hide()
+        appRepository.shutdown()
     }
 
     Shortcut {
@@ -623,11 +654,11 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Back"
-        enabled: navigationDrawer.position > 0 || historyDrawer.position > 0
-        onActivated: window.closeTopDrawer()
+        context: Qt.ApplicationShortcut
+        onActivated: window.handleBackPressed()
     }
     Connections {
         target: typeof androidGestures !== "undefined" ? androidGestures : null
-        function onBackPressed() { window.closeTopDrawer() }
+        function onBackPressed() { window.handleBackPressed() }
     }
 }

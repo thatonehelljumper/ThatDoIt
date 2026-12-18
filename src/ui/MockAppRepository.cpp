@@ -342,6 +342,23 @@ bool MockAppRepository::setEntryDate(const Id &entryId, const QDate &date, QStri
     return accept(errorMessage);
 }
 
+bool MockAppRepository::setEntryTime(const Id &entryId, const QTime &time, QString *errorMessage)
+{
+    const int index = indexOfEntry(entryId);
+    if (index < 0)
+        return reject(errorMessage, QStringLiteral("Запись не найдена."));
+    if (m_entries.at(index).kind != Entry::Kind::Task || !m_entries.at(index).isTopLevel())
+        return reject(errorMessage, QStringLiteral("Время доступно только полноценной задаче."));
+    if ((!time.isNull() && !time.isValid())
+            || (!time.isNull() && (time.second() != 0 || time.msec() != 0)))
+        return reject(errorMessage, QStringLiteral("Время указывается в формате ЧЧ:ММ."));
+    if (m_entries.at(index).time == time && m_entries.at(index).time.isNull() == time.isNull())
+        return accept(errorMessage);
+    m_entries[index].time = time;
+    emitChanged(m_entries.at(index));
+    return accept(errorMessage);
+}
+
 bool MockAppRepository::setEntryPosition(const Id &entryId, qint64 position, QString *errorMessage)
 {
     const int index = indexOfEntry(entryId);

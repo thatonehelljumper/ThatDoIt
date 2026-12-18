@@ -43,6 +43,7 @@ public:
     virtual bool setEntryDescription(
         const Id &entryId, const QString &description, QString *errorMessage = nullptr) = 0;
     virtual bool setEntryDate(const Id &entryId, const QDate &date, QString *errorMessage = nullptr) = 0;
+    virtual bool setEntryTime(const Id &entryId, const QTime &time, QString *errorMessage = nullptr) = 0;
     virtual bool setEntryPosition(const Id &entryId, qint64 position, QString *errorMessage = nullptr) = 0;
     // A null parentId moves the entry to the top level; implementations reject depth > 1.
     virtual bool setEntryParent(const Id &entryId, const Id &parentId, QString *errorMessage = nullptr) = 0;

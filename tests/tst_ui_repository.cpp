@@ -253,6 +253,15 @@ private slots:
         QVERIFY(!id.isEmpty());
         QVERIFY(revisions.count() > 0);
         QCOMPARE(adapter.entry(id).value(QStringLiteral("time")).toString(), QStringLiteral("12:40"));
+        QVERIFY(adapter.setEntryTime(id, QStringLiteral("06:05")));
+        QCOMPARE(adapter.entry(id).value(QStringLiteral("time")).toString(), QStringLiteral("06:05"));
+        QVERIFY(!adapter.setEntryTime(id, QStringLiteral("25:00")));
+        QVERIFY(!adapter.setEntryTime(id, QStringLiteral("12:75")));
+        QVERIFY(!adapter.setEntryTime(id, QStringLiteral("06:")));
+        QCOMPARE(adapter.entry(id).value(QStringLiteral("time")).toString(), QStringLiteral("06:05"));
+        QVERIFY(adapter.setEntryTime(id, QString()));
+        QVERIFY(adapter.entry(id).value(QStringLiteral("time")).isNull());
+        QVERIFY(adapter.setEntryTime(id, QStringLiteral("06:05")));
         QVERIFY(adapter.setEntryDescription(id, QStringLiteral("Изменено")));
         QCOMPARE(adapter.search(QStringLiteral("Изменено")).size(), 1);
         QVERIFY(adapter.setEntryDate(id, QStringLiteral("2027-04-02")));

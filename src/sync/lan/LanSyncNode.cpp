@@ -146,7 +146,7 @@ protected:
     }
 };
 
-struct LanSyncNode::Session
+struct LanSyncNode::Session : public QObject
 {
     enum class Mode {
         Unknown,
@@ -1007,8 +1007,6 @@ LanSyncNode::LanSyncNode(SqliteRepository &repository, QObject *parent)
 LanSyncNode::~LanSyncNode()
 {
     stop();
-    qDeleteAll(m_retiredSessions);
-    m_retiredSessions.clear();
 }
 
 bool LanSyncNode::start(const LanSyncConfig &config, QString *errorMessage)
@@ -1271,12 +1269,13 @@ bool LanSyncNode::requestPairing(const DiscoveredPeer &peer, const QString &code
         return reject(errorMessage, QStringLiteral("Pairing requires a discovered peer and an eight-digit code."));
     }
     auto *session = new Session;
+    session->setParent(this);
     session->node = this;
     session->mode = Session::Mode::PairingClient;
     session->endpoint = peer;
     session->peerId = peer.deviceId;
     session->pairingCode = code;
-    session->socket = new QSslSocket(this);
+    session->socket = new QSslSocket(session);
     session->configure();
     m_sessions.push_back(session);
     session->socket->connectToHostEncrypted(peer.address.toString(), peer.port);
@@ -1359,13 +1358,14 @@ bool LanSyncNode::startSyncSession(
     }
 
     auto *session = new Session;
+    session->setParent(this);
     session->node = this;
     session->mode = diarySnapshot ? Session::Mode::SnapshotClient : Session::Mode::SyncClient;
     session->endpoint = peer;
     session->peerId = peer.deviceId;
     session->peerKey = peerKey;
     session->peerDevice = *trusted;
-    session->socket = new QSslSocket(this);
+    session->socket = new QSslSocket(session);
     session->configure();
     m_sessions.push_back(session);
     session->socket->connectToHostEncrypted(peer.address.toString(), peer.port);
@@ -1423,10 +1423,11 @@ QVector<Device> LanSyncNode::pairedDevices() const
 void LanSyncNode::acceptSocket(QSslSocket *socket)
 {
     auto *session = new Session;
+    session->setParent(this);
     session->node = this;
     session->mode = Session::Mode::Unknown;
     session->socket = socket;
-    session->socket->setParent(this);
+    session->socket->setParent(session);
     m_sessions.push_back(session);
     session->configure();
     session->socket->startServerEncryption();
@@ -1437,13 +1438,10 @@ void LanSyncNode::removeSession(Session *session)
     if (!m_sessions.contains(session))
         return;
     m_sessions.removeOne(session);
-    m_retiredSessions.push_back(session);
     session->socket->disconnect();
+    session->socket->abort();
     session->socket->deleteLater();
-    QTimer::singleShot(0, this, [this, session] {
-        m_retiredSessions.removeOne(session);
-        delete session;
-    });
+    session->deleteLater();
 }
 
 } // namespace ThatDoIt

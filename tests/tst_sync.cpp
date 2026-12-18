@@ -229,6 +229,7 @@ private slots:
         QVERIFY2(createBaseTask(laptop, phone, &task, &error), qPrintable(error));
 
         QVERIFY(laptop.repository->setEntryText(task.id, QStringLiteral("Laptop text"), &error));
+        QVERIFY(laptop.repository->setEntryTime(task.id, QTime(9, 15), &error));
         QVERIFY(phone.repository->setEntryDescription(task.id, QStringLiteral("Phone description"), &error));
         Entry laptopEntry = makeEntry(QStringLiteral("Independent laptop entry"));
         Entry phoneEntry = makeEntry(QStringLiteral("Independent phone entry"));
@@ -239,6 +240,7 @@ private slots:
         for (Node *node : {&laptop, &phone}) {
             QCOMPARE(node->repository->entry(task.id)->text, QStringLiteral("Laptop text"));
             QCOMPARE(node->repository->entry(task.id)->description, QStringLiteral("Phone description"));
+            QCOMPARE(node->repository->entry(task.id)->time, QTime(9, 15));
             QVERIFY(node->repository->entry(laptopEntry.id));
             QVERIFY(node->repository->entry(phoneEntry.id));
             QVERIFY(node->repository->conflicts(false).isEmpty());

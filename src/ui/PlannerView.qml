@@ -30,6 +30,14 @@ Item {
         return !isNaN(parsed.getTime()) && Qt.formatDate(parsed, "yyyy-MM-dd") === value
     }
 
+    function chooseDate() {
+        const initialDate = validDate(dateField.text) ? dateField.text : selectedDate
+        if (typeof datePicker !== "undefined" && datePicker.pickDate(initialDate))
+            return
+        dateField.forceActiveFocus()
+        Qt.inputMethod.show()
+    }
+
     function addEntry() {
         status = ""
         if (!validDate(dateField.text)) {
@@ -38,6 +46,10 @@ Item {
         }
         if (titleField.text.trim() === "") {
             status = qsTr("Введите текст записи.")
+            return
+        }
+        if (kindCombo.currentIndex === 1 && !timeField.timeValid) {
+            status = qsTr("Время указывается в формате ЧЧ:ММ (00–23 часов, 00–59 минут).")
             return
         }
         var id = appRepository.createEntry(spacesModel[spaceCombo.currentIndex].id,
@@ -102,11 +114,19 @@ Item {
                             Text { text: qsTr("Дата"); color: Theme.textMuted; font.pixelSize: 12 }
                             AppField {
                                 id: dateField
+                                objectName: "plannerDateField"
                                 text: root.selectedDate
-                                placeholderText: "ГГГГ-ММ-ДД"
+                                placeholderText: qsTr("ГГГГ-ММ-ДД")
                                 inputMethodHints: Qt.ImhDate
                                 Layout.fillWidth: true
                                 onEditingFinished: if (root.validDate(text)) root.selectedDate = text
+                            }
+                            AppButton {
+                                objectName: "pickDateButton"
+                                visible: Qt.platform.os === "android"
+                                text: qsTr("Выбрать дату")
+                                Layout.fillWidth: true
+                                onClicked: root.chooseDate()
                             }
                         }
                         ColumnLayout {
@@ -139,11 +159,11 @@ Item {
                             visible: kindCombo.currentIndex === 1
                             Layout.fillWidth: true
                             Text { text: qsTr("Время (необязательно)"); color: Theme.textMuted; font.pixelSize: 12 }
-                            AppField {
+                            AppTimeField {
                                 id: timeField
-                                placeholderText: "ЧЧ:мм"
-                                inputMethodHints: Qt.ImhTime
+                                objectName: "plannerTimeField"
                                 Layout.fillWidth: true
+                                onAccepted: root.addEntry()
                             }
                         }
                     }
@@ -232,6 +252,19 @@ Item {
                     }
                 }
             }
+        }
+    }
+
+    Connections {
+        target: Qt.platform.os === "android" && typeof datePicker !== "undefined" ? datePicker : null
+        function onDateSelected(dateIso) {
+            if (!root.validDate(dateIso)) {
+                root.status = qsTr("Выбрана некорректная дата.")
+                return
+            }
+            dateField.text = dateIso
+            root.selectedDate = dateIso
+            root.status = ""
         }
     }
 }

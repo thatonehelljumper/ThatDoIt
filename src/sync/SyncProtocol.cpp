@@ -317,6 +317,8 @@ QString mutationField(const Operation &operation)
         return QStringLiteral("description");
     if (operation.type == QStringLiteral("entry.set_date"))
         return QStringLiteral("date");
+    if (operation.type == QStringLiteral("entry.set_time"))
+        return QStringLiteral("time");
     if (operation.type == QStringLiteral("entry.set_position"))
         return QStringLiteral("position");
     if (operation.type == QStringLiteral("entry.set_parent"))

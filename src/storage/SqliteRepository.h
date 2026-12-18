@@ -69,6 +69,7 @@ public:
     bool setEntryDescription(
         const Id &entryId, const QString &description, QString *errorMessage = nullptr) override;
     bool setEntryDate(const Id &entryId, const QDate &date, QString *errorMessage = nullptr) override;
+    bool setEntryTime(const Id &entryId, const QTime &time, QString *errorMessage = nullptr) override;
     bool setEntryPosition(const Id &entryId, qint64 position, QString *errorMessage = nullptr) override;
     bool setEntryParent(const Id &entryId, const Id &parentId, QString *errorMessage = nullptr) override;
     bool setEntryCompleted(const Id &entryId, bool completed, QString *errorMessage = nullptr) override;

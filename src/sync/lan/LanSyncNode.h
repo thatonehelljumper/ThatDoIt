@@ -117,7 +117,6 @@ private:
     QTimer *m_announceTimer = nullptr;
     QTimer *m_expirationTimer = nullptr;
     QList<Session *> m_sessions;
-    QList<Session *> m_retiredSessions;
     QHash<Id, DiscoveredPeer> m_discoveredPeers;
     QString m_localDeviceName;
     QString m_announcementId;

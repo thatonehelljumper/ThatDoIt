@@ -95,6 +95,27 @@ void AndroidGestures::setEdgeSwipeZones(bool leftEnabled, bool rightEnabled, int
 #endif
 }
 
+void AndroidGestures::moveToBackground()
+{
+#if defined(Q_OS_ANDROID)
+    if (!QNativeInterface::QAndroidApplication::isActivityContext())
+        return;
+
+    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([]() {
+        if (!QNativeInterface::QAndroidApplication::isActivityContext())
+            return;
+
+        const QJniObject activity = QNativeInterface::QAndroidApplication::context();
+        if (activity.isValid())
+            activity.callMethod<jboolean>("moveTaskToBack", "(Z)Z", jboolean(true));
+
+        QJniEnvironment environment;
+        if (environment->ExceptionCheck())
+            environment->ExceptionClear();
+    });
+#endif
+}
+
 bool AndroidGestures::eventFilter(QObject *watched, QEvent *event)
 {
 #if defined(Q_OS_ANDROID)

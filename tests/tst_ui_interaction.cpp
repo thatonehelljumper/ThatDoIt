@@ -892,6 +892,97 @@ ApplicationWindow {
         dragTouch(window, fieldTap, fieldTap);
         QTRY_VERIFY(field->property("activeFocus").toBool());
     }
+
+    void backKeyClosesDialogBeforeNavigating()
+    {
+        loadMain();
+        auto *dialog = m_window->findChild<QObject *>(QStringLiteral("categoryDialog"));
+        QVERIFY(dialog != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QTest::keyClick(m_window, Qt::Key_Back);
+        QTRY_VERIFY(!dialog->property("opened").toBool());
+        QCOMPARE(m_window->property("currentPage").toString(), QStringLiteral("home"));
+        QVERIFY(m_window->isVisible());
+    }
+
+    void backKeyClosesTaskAndReturnsThroughConflictToHome()
+    {
+        loadMain();
+        m_window->setProperty("currentPage", QStringLiteral("diary"));
+        m_window->setProperty("selectedTaskId", QStringLiteral("test-task"));
+        QTest::keyClick(m_window, Qt::Key_Back);
+        QCOMPARE(m_window->property("selectedTaskId").toString(), QString());
+        QCOMPARE(m_window->property("currentPage").toString(), QStringLiteral("diary"));
+        QVERIFY(m_window->isVisible());
+
+        m_window->setProperty("currentPage", QStringLiteral("conflict"));
+        QTest::keyClick(m_window, Qt::Key_Back);
+        QCOMPARE(m_window->property("currentPage").toString(), QStringLiteral("notifications"));
+        QTest::keyClick(m_window, Qt::Key_Back);
+        QCOMPARE(m_window->property("currentPage").toString(), QStringLiteral("home"));
+        QVERIFY(m_window->isVisible());
+    }
+
+    void timeFieldNormalizesAndValidatesInput()
+    {
+        QQmlApplicationEngine engine;
+        engine.loadData(R"QML(
+import QtQuick
+import QtQuick.Controls
+import ThatDoIt
+
+ApplicationWindow {
+    width: 360
+    height: 200
+    visible: true
+    color: Theme.window
+    AppTimeField {
+        id: field
+        objectName: "timeFixture"
+        anchors.centerIn: parent
+        width: 220
+    }
+}
+)QML", QUrl(QStringLiteral("qrc:/qt/qml/ThatDoIt/TimeFixture.qml")));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+        QVERIFY(window != nullptr);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *field = window->findChild<QQuickItem *>(QStringLiteral("timeFixture"));
+        QVERIFY(field != nullptr);
+        QCOMPARE(field->property("placeholderText").toString(), QStringLiteral("ЧЧ:ММ"));
+
+        field->setProperty("text", QStringLiteral("6"));
+        QCOMPARE(field->property("text").toString(), QStringLiteral("06:"));
+        QVERIFY(!field->property("timeValid").toBool());
+        field->setProperty("text", QStringLiteral("1230"));
+        QCOMPARE(field->property("text").toString(), QStringLiteral("12:30"));
+        QVERIFY(field->property("timeValid").toBool());
+        field->setProperty("text", QStringLiteral("25:00"));
+        QVERIFY(!field->property("timeValid").toBool());
+        field->setProperty("text", QStringLiteral("12:75"));
+        QVERIFY(!field->property("timeValid").toBool());
+
+        field->setProperty("text", QString());
+        QVERIFY(field->setProperty("focus", true));
+        QTRY_VERIFY(field->property("activeFocus").toBool());
+        QTest::keyClick(window, Qt::Key_6);
+        QCOMPARE(field->property("text").toString(), QStringLiteral("06:"));
+        QCOMPARE(field->property("cursorPosition").toInt(), 3);
+        QTest::keyClick(window, Qt::Key_3);
+        QTest::keyClick(window, Qt::Key_0);
+        QCOMPARE(field->property("text").toString(), QStringLiteral("06:30"));
+        QVERIFY(field->property("timeValid").toBool());
+    }
+
+    void backKeyFromHomeClosesWindow()
+    {
+        loadMain();
+        QCOMPARE(m_window->property("currentPage").toString(), QStringLiteral("home"));
+        QTest::keyClick(m_window, Qt::Key_Back);
+        QTRY_VERIFY(!m_window->isVisible());
+    }
 };
 
 QTEST_MAIN(UiInteractionTest)

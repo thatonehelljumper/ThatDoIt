@@ -8,6 +8,7 @@ Item {
     property string entryId: ""
     property bool backVisible: false
     property string status: ""
+    property bool saving: false
     property var itemData: {
         appRepository.revision
         return entryId ? appRepository.entry(entryId) : ({})
@@ -31,19 +32,30 @@ Item {
         titleField.text = itemData.text
         descriptionArea.text = itemData.description || ""
         dateField.text = itemData.date
+        timeField.text = itemData.time || ""
         status = ""
     }
 
     function save() {
         status = ""
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateField.text)) {
+        const parsedDate = new Date(dateField.text + "T12:00:00")
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateField.text) || isNaN(parsedDate.getTime())
+                || Qt.formatDate(parsedDate, "yyyy-MM-dd") !== dateField.text) {
             status = qsTr("Дата указывается в формате ГГГГ-ММ-ДД.")
             return
         }
+        if (!timeField.timeValid) {
+            status = qsTr("Время указывается в формате ЧЧ:ММ (00–23 часов, 00–59 минут).")
+            return
+        }
         var oldDate = itemData.date
-        if (!appRepository.setEntryText(entryId, titleField.text)
-            || !appRepository.setEntryDescription(entryId, descriptionArea.text)
-            || !appRepository.setEntryDate(entryId, dateField.text)) {
+        saving = true
+        const saved = appRepository.setEntryText(entryId, titleField.text)
+            && appRepository.setEntryDescription(entryId, descriptionArea.text)
+            && appRepository.setEntryDate(entryId, dateField.text)
+            && appRepository.setEntryTime(entryId, timeField.text)
+        saving = false
+        if (!saved) {
             status = appRepository.lastError
             return
         }
@@ -54,7 +66,8 @@ Item {
 
     onEntryIdChanged: loadEntry()
     onItemDataChanged: {
-        if (itemData.id && !titleField.activeFocus && !descriptionArea.activeFocus && !dateField.activeFocus)
+        if (!saving && itemData.id && !titleField.activeFocus && !descriptionArea.activeFocus
+                && !dateField.activeFocus && !timeField.activeFocus)
             loadEntry()
     }
     Component.onCompleted: loadEntry()
@@ -144,10 +157,17 @@ Item {
                 inputMethodHints: Qt.ImhDate
             }
             Text {
-                visible: !!root.itemData.time
-                text: qsTr("Время: %1").arg(root.itemData.time || "")
-                color: Theme.accent
-                font.pixelSize: 13
+                visible: root.itemData.kind === "task"
+                text: qsTr("Время (необязательно)")
+                color: Theme.textMuted
+                font.pixelSize: 12
+            }
+            AppTimeField {
+                id: timeField
+                objectName: "taskTimeField"
+                visible: root.itemData.kind === "task"
+                Layout.fillWidth: true
+                onAccepted: root.save()
             }
             Text {
                 text: qsTr("При переносе задача не копируется: дата меняется у существующей записи.")

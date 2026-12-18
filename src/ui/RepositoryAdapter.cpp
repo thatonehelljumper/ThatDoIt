@@ -35,6 +35,17 @@ QString normalizeAccentColor(const QString &value)
     return pattern.match(cleaned).hasMatch() ? cleaned.toLower() : QString();
 }
 
+std::optional<QTime> parseEntryTime(const QString &value)
+{
+    static const QRegularExpression pattern(QStringLiteral("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"));
+    if (value.isEmpty())
+        return QTime();
+    const QTime parsed = QTime::fromString(value, QStringLiteral("HH:mm"));
+    if (!pattern.match(value).hasMatch() || !parsed.isValid())
+        return std::nullopt;
+    return parsed;
+}
+
 // Даты в интерфейсе всегда форматируются на русском, независимо от локали ОС
 // (на Android системная локаль может быть английской).
 QString formatDateTimeRu(const QDateTime &value, const QString &format)
@@ -562,11 +573,12 @@ QString RepositoryAdapter::createEntry(
     if (task && !description.isEmpty())
         entry.description = description;
     if (task && !time.isEmpty()) {
-        entry.time = QTime::fromString(time, QStringLiteral("HH:mm"));
-        if (!entry.time.isValid()) {
-            apply(false, QStringLiteral("Время указывается в формате ЧЧ:мм."));
+        const auto parsedTime = parseEntryTime(time);
+        if (!parsedTime) {
+            apply(false, QStringLiteral("Время указывается в формате ЧЧ:ММ."));
             return {};
         }
+        entry.time = *parsedTime;
     }
     if (completed)
         entry.completedAt = entry.createdAt;
@@ -592,6 +604,15 @@ bool RepositoryAdapter::setEntryDate(const QString &entryId, const QString &date
 {
     QString error;
     return apply(m_repository->setEntryDate(entryId, QDate::fromString(dateIso, Qt::ISODate), &error), error);
+}
+
+bool RepositoryAdapter::setEntryTime(const QString &entryId, const QString &time)
+{
+    const auto parsedTime = parseEntryTime(time);
+    if (!parsedTime)
+        return apply(false, QStringLiteral("Время указывается в формате ЧЧ:ММ."));
+    QString error;
+    return apply(m_repository->setEntryTime(entryId, *parsedTime, &error), error);
 }
 
 bool RepositoryAdapter::setEntryCompleted(const QString &entryId, bool completed)
@@ -697,6 +718,7 @@ QVariantMap RepositoryAdapter::conflictMap(const Conflict &conflict) const
         {QStringLiteral("text"), QStringLiteral("Текст записи")},
         {QStringLiteral("description"), QStringLiteral("Описание")},
         {QStringLiteral("date"), QStringLiteral("Дата")},
+        {QStringLiteral("time"), QStringLiteral("Время")},
         {QStringLiteral("position"), QStringLiteral("Позиция")},
         {QStringLiteral("parent_id"), QStringLiteral("Родительская запись")},
         {QStringLiteral("completed_at"), QStringLiteral("Выполнение")},
@@ -889,8 +911,13 @@ bool RepositoryAdapter::confirmPairing(const QString &deviceId, bool accepted)
 
 bool RepositoryAdapter::startNetwork()
 {
+    if (m_shuttingDown)
+        return false;
     if (!m_syncNode)
         return apply(false, QStringLiteral("LAN-синхронизация недоступна."));
+    m_networkRequested = true;
+    if (m_syncNode->isRunning())
+        return apply(true, {});
     QString error;
     if (!m_syncNode->start({}, &error)) {
         addNotification(QStringLiteral("error"), QStringLiteral("Сетевая синхронизация недоступна"),
@@ -901,6 +928,22 @@ bool RepositoryAdapter::startNetwork()
     if (m_automaticSyncEnabled)
         scheduleAutomaticSync();
     return apply(true, {});
+}
+
+void RepositoryAdapter::shutdown()
+{
+    if (m_shuttingDown)
+        return;
+    m_shuttingDown = true;
+    m_applicationActive = false;
+    m_autoSyncTimer.stop();
+    m_activeSyncTimer.stop();
+    if (m_syncNode)
+        m_syncNode->stop();
+    m_activeSynchronizations.clear();
+    m_diarySnapshotOffer.clear();
+    emit syncStateChanged();
+    emit diarySnapshotOfferChanged();
 }
 
 bool RepositoryAdapter::startSynchronization(const Id &deviceId, bool automatic)
@@ -1094,11 +1137,29 @@ void RepositoryAdapter::configureSync(bool automaticSync)
         m_applicationActive = application->applicationState() == Qt::ApplicationActive;
         connect(application, &QGuiApplication::applicationStateChanged, this,
             [this](Qt::ApplicationState state) {
+                if (m_shuttingDown)
+                    return;
                 m_applicationActive = state == Qt::ApplicationActive;
-                if (m_applicationActive)
+                if (m_applicationActive) {
+#if defined(Q_OS_ANDROID)
+                    if (m_networkRequested && m_syncNode && !m_syncNode->isRunning())
+                        startNetwork();
+#endif
+                    if (m_automaticSyncEnabled)
+                        m_activeSyncTimer.start();
                     scheduleAutomaticSync();
-                else
-                    m_autoSyncTimer.stop();
+                    return;
+                }
+                m_autoSyncTimer.stop();
+#if defined(Q_OS_ANDROID)
+                if (state == Qt::ApplicationSuspended) {
+                    m_activeSyncTimer.stop();
+                    if (m_syncNode)
+                        m_syncNode->stop();
+                    m_activeSynchronizations.clear();
+                    emit syncStateChanged();
+                }
+#endif
             });
     }
     if (automaticSync) {
@@ -1149,14 +1210,14 @@ void RepositoryAdapter::addNotification(
 
 void RepositoryAdapter::scheduleAutomaticSync()
 {
-    if (!m_automaticSyncEnabled || !m_syncNode || !m_applicationActive || !m_syncNode->isRunning())
+    if (m_shuttingDown || !m_automaticSyncEnabled || !m_syncNode || !m_applicationActive || !m_syncNode->isRunning())
         return;
     m_autoSyncTimer.start(1500);
 }
 
 void RepositoryAdapter::runAutomaticSync()
 {
-    if (!m_syncNode || !m_applicationActive || !m_syncNode->isRunning() || synchronizing())
+    if (m_shuttingDown || !m_syncNode || !m_applicationActive || !m_syncNode->isRunning() || synchronizing())
         return;
     const QDateTime now = QDateTime::currentDateTimeUtc();
     if (m_lastAutoSyncAttempt.isValid()) {

@@ -199,6 +199,32 @@ private slots:
         QVERIFY(!first.repository->entry(privateEntry.id));
     }
 
+    void activeSessionsCanStopAndRestartImmediately()
+    {
+        Node first(FirstId);
+        Node second(SecondId);
+        QVERIFY(first.open());
+        QVERIFY(second.open());
+        QVERIFY2(first.start(), qPrintable(first.error));
+        QVERIFY2(second.start(), qPrintable(second.error));
+        pair(first, second);
+
+        QVERIFY2(first.network->synchronizeWith(second.peer(), &first.error), qPrintable(first.error));
+        first.network->stop();
+        second.network->stop();
+        QVERIFY(!first.network->isRunning());
+        QVERIFY(!second.network->isRunning());
+
+        LanSyncConfig config;
+        config.discoveryEnabled = false;
+        QVERIFY2(first.network->start(config, &first.error), qPrintable(first.error));
+        QVERIFY2(second.network->start(config, &second.error), qPrintable(second.error));
+        Entry entry = makeEntry(QStringLiteral("After immediate restart"));
+        QVERIFY(first.repository->createEntry(entry));
+        synchronize(first, second);
+        QVERIFY(second.repository->entry(entry.id));
+    }
+
     void pairingAvailabilityTracksRapidChanges()
     {
         Node first(FirstId);

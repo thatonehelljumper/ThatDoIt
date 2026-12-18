@@ -39,13 +39,13 @@ if(ANDROID)
 endif()
 
 foreach(qml_file IN ITEMS
-        Main.qml Theme.qml AppButton.qml AppField.qml AppFlickable.qml AppTapHandler.qml AppCheckBox.qml AppSwitch.qml AppComboBox.qml AppScrollBar.qml AppDialog.qml
+        Main.qml Theme.qml AppButton.qml AppField.qml AppTimeField.qml AppFlickable.qml AppTapHandler.qml AppCheckBox.qml AppSwitch.qml AppComboBox.qml AppScrollBar.qml AppDialog.qml DialogStack.qml
         SwipeDrawer.qml NavigationPane.qml EntryRow.qml AttachmentList.qml
         DayView.qml HistoryPanel.qml HomeView.qml PlannerView.qml TaskPanel.qml
         SearchView.qml NotificationsView.qml ConflictView.qml DevicesView.qml SettingsView.qml)
     set_source_files_properties("src/ui/${qml_file}" PROPERTIES QT_RESOURCE_ALIAS "${qml_file}")
 endforeach()
-set_source_files_properties(src/ui/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(src/ui/Theme.qml src/ui/DialogStack.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_qml_module(ThatDoIt
     URI ThatDoIt
@@ -55,6 +55,7 @@ qt_add_qml_module(ThatDoIt
         src/ui/Theme.qml
         src/ui/AppButton.qml
         src/ui/AppField.qml
+        src/ui/AppTimeField.qml
         src/ui/AppFlickable.qml
         src/ui/AppTapHandler.qml
         src/ui/AppCheckBox.qml
@@ -62,6 +63,7 @@ qt_add_qml_module(ThatDoIt
         src/ui/AppComboBox.qml
         src/ui/AppScrollBar.qml
         src/ui/AppDialog.qml
+        src/ui/DialogStack.qml
         src/ui/SwipeDrawer.qml
         src/ui/NavigationPane.qml
         src/ui/EntryRow.qml
@@ -100,6 +102,10 @@ if(ANDROID)
     # Свой манифест и ресурсы (тема окна, стили системных полос).
     set_target_properties(ThatDoIt PROPERTIES
         QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android"
+    )
+    set_property(TARGET ThatDoIt APPEND PROPERTY LINK_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/android/src/org/qtproject/example/ThatDoIt/DatePicker.java"
+        "${CMAKE_CURRENT_SOURCE_DIR}/android/src/org/qtproject/qt/android/ThatDoItActivity.java"
     )
 endif()
 

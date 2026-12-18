@@ -1,4 +1,5 @@
 #include "storage/SqliteRepository.h"
+#include "sync/SyncProtocol.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -219,6 +220,13 @@ private slots:
 
         QVERIFY2(repository.setEntryText(task.id, QStringLiteral("Купить продукты домой"), &fixture.error), qPrintable(fixture.error));
         QVERIFY2(repository.setEntryDescription(task.id, QStringLiteral("Хлеб и сыр"), &fixture.error), qPrintable(fixture.error));
+        QVERIFY2(repository.setEntryTime(task.id, QTime(18, 5), &fixture.error), qPrintable(fixture.error));
+        QCOMPARE(repository.entry(task.id)->time, QTime(18, 5));
+        QCOMPARE(localOperations(fixture.repository).back().type, QStringLiteral("entry.set_time"));
+        QCOMPARE(CausalMerge::mutationField(localOperations(fixture.repository).back()), QStringLiteral("time"));
+        QVERIFY2(repository.setEntryTime(task.id, QTime(), &fixture.error), qPrintable(fixture.error));
+        QVERIFY(repository.entry(task.id)->time.isNull());
+        QVERIFY(!repository.setEntryTime(task.id, QTime(12, 30, 1), &fixture.error));
         QCOMPARE(repository.search(QStringLiteral("ПРОДУКТЫ")).size(), 1);
         QCOMPARE(repository.search(QStringLiteral("сыр")).front().id, task.id);
         QVERIFY(repository.search(QStringLiteral("отсутствующий текст")).isEmpty());
@@ -227,7 +235,9 @@ private slots:
         Entry point = makeEntry(diaryId, task.date, QStringLiteral("Пункт"));
         QVERIFY2(repository.createEntry(point, &fixture.error), qPrintable(fixture.error));
         QVERIFY(!repository.setEntryDescription(point.id, QStringLiteral("Недопустимо"), &fixture.error));
+        QVERIFY(!repository.setEntryTime(point.id, QTime(9, 0), &fixture.error));
         QVERIFY(repository.entry(point.id)->description.isNull());
+        QVERIFY(repository.entry(point.id)->time.isNull());
     }
 
     void enforcesSingleLevelAndSafeParentChanges()

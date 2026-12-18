@@ -18,6 +18,14 @@ Dialog {
 
     property int preferredWidth: 400
 
+    onOpenedChanged: {
+        if (opened)
+            DialogStack.register(control)
+        else
+            DialogStack.unregister(control)
+    }
+    Component.onDestruction: DialogStack.unregister(control)
+
     padding: 20
     width: Math.min(preferredWidth, parent ? parent.width - 32 : preferredWidth)
 

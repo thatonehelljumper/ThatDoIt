@@ -1,6 +1,7 @@
 #include "storage/SqliteRepository.h"
 #include "sync/lan/LanSyncNode.h"
 #include "platform/AndroidGestures.h"
+#include "platform/DatePicker.h"
 #include "platform/SystemBars.h"
 #include "ui/RepositoryAdapter.h"
 
@@ -15,6 +16,10 @@
 
 int main(int argc, char *argv[])
 {
+#if defined(Q_OS_ANDROID)
+    // Qt иначе вызывает exit() сразу после main(), пока HWUI ещё завершает задачи Activity.
+    qputenv("QT_ANDROID_NO_EXIT_CALL", "1");
+#endif
     QApplication app(argc, argv);
     // Интерфейс всегда на русском: фиксируем локаль форматирования дат,
     // чтобы Qt.formatDate() в QML не зависел от системной локали ОС.
@@ -47,11 +52,15 @@ int main(int argc, char *argv[])
 
     ThatDoIt::AndroidGestures androidGestures;
     app.installEventFilter(&androidGestures);
+    ThatDoIt::DatePicker datePicker;
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("appRepository"), &repositoryAdapter);
     engine.rootContext()->setContextProperty(QStringLiteral("systemBars"), &systemBars);
     engine.rootContext()->setContextProperty(QStringLiteral("androidGestures"), &androidGestures);
+    engine.rootContext()->setContextProperty(QStringLiteral("datePicker"), &datePicker);
+    QObject::connect(&app, &QCoreApplication::aboutToQuit,
+        &repositoryAdapter, &ThatDoIt::RepositoryAdapter::shutdown);
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreated,
         &app, [](QObject *object, const QUrl &url) {
             if (!object && url == QUrl(QStringLiteral("qrc:/qt/qml/ThatDoIt/Main.qml")))

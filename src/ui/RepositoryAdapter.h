@@ -110,6 +110,7 @@ public:
     Q_INVOKABLE bool setEntryText(const QString &entryId, const QString &text);
     Q_INVOKABLE bool setEntryDescription(const QString &entryId, const QString &description);
     Q_INVOKABLE bool setEntryDate(const QString &entryId, const QString &dateIso);
+    Q_INVOKABLE bool setEntryTime(const QString &entryId, const QString &time);
     Q_INVOKABLE bool setEntryCompleted(const QString &entryId, bool completed);
     Q_INVOKABLE bool deleteEntry(const QString &entryId);
     Q_INVOKABLE bool moveEntry(const QString &entryId, int direction);
@@ -129,6 +130,7 @@ public:
     Q_INVOKABLE bool requestPairing(const QString &deviceId, const QString &code);
     Q_INVOKABLE bool confirmPairing(const QString &deviceId, bool accepted);
     Q_INVOKABLE bool startNetwork();
+    Q_INVOKABLE void shutdown();
     Q_INVOKABLE bool synchronizeDevice(const QString &deviceId);
     Q_INVOKABLE bool requestDiarySnapshot(const QString &deviceId);
     Q_INVOKABLE bool acceptDiarySnapshot(bool createBackup);
@@ -201,6 +203,8 @@ private:
     QDateTime m_lastAutoSyncAttempt;
     bool m_applicationActive = true;
     bool m_automaticSyncEnabled = false;
+    bool m_networkRequested = false;
+    bool m_shuttingDown = false;
 };
 
 } // namespace ThatDoIt
