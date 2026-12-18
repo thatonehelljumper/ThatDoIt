@@ -1,5 +1,7 @@
 #include "ui/MockAppRepository.h"
 #include "ui/RepositoryAdapter.h"
+#include "platform/AndroidGestures.h"
+#include "platform/SystemBars.h"
 
 #include <QGuiApplication>
 #include <QPointingDevice>
@@ -15,6 +17,16 @@
 
 #include <memory>
 
+// QPA-заголовки не входят в бинарную поставку Qt для Windows, поэтому
+// объявляем экспортированную функцию регистрации устройств ввода явно:
+// без регистрации QWindowSystemInterface отбрасывает тестовые тач-события.
+QT_BEGIN_NAMESPACE
+class QWindowSystemInterface {
+public:
+    static void registerInputDevice(const QInputDevice *device);
+};
+QT_END_NAMESPACE
+
 using namespace ThatDoIt;
 
 class UiInteractionTest final : public QObject
@@ -24,6 +36,8 @@ class UiInteractionTest final : public QObject
     QTemporaryDir m_settingsDirectory;
     std::unique_ptr<MockAppRepository> m_repository;
     std::unique_ptr<RepositoryAdapter> m_adapter;
+    std::unique_ptr<SystemBars> m_systemBars;
+    std::unique_ptr<AndroidGestures> m_androidGestures;
     std::unique_ptr<QQmlApplicationEngine> m_engine;
     QQuickWindow *m_window = nullptr;
     QPointingDevice m_touchScreen{
@@ -72,8 +86,12 @@ class UiInteractionTest final : public QObject
         m_repository = std::make_unique<MockAppRepository>();
         m_adapter = std::make_unique<RepositoryAdapter>(
             m_repository.get(), QStringLiteral("test"), nullptr, nullptr, false);
+        m_systemBars = std::make_unique<SystemBars>();
+        m_androidGestures = std::make_unique<AndroidGestures>();
         m_engine = std::make_unique<QQmlApplicationEngine>();
         m_engine->rootContext()->setContextProperty(QStringLiteral("appRepository"), m_adapter.get());
+        m_engine->rootContext()->setContextProperty(QStringLiteral("systemBars"), m_systemBars.get());
+        m_engine->rootContext()->setContextProperty(QStringLiteral("androidGestures"), m_androidGestures.get());
         m_engine->load(QUrl(QStringLiteral("qrc:/qt/qml/ThatDoIt/Main.qml")));
         QVERIFY(!m_engine->rootObjects().isEmpty());
         m_window = qobject_cast<QQuickWindow *>(m_engine->rootObjects().constFirst());
@@ -83,7 +101,75 @@ class UiInteractionTest final : public QObject
         QVERIFY(QTest::qWaitForWindowExposed(m_window));
     }
 
+    // Первое касание включает тач-режим (обнаружение сенсорного экрана).
+    void discoverTouchScreen(const QPoint &at)
+    {
+        auto sequence = QTest::touchEvent(m_window, &m_touchScreen, false);
+        sequence.press(0, at);
+        sequence.commit();
+        QTest::qWait(30);
+        sequence.release(0, at);
+        sequence.commit();
+    }
+
 private slots:
+    // Регрессионная проверка доставки QTest-тача: сенсорное устройство
+    // регистрируется в initTestCase, иначе QWindowSystemInterface молча
+    // отбрасывает события и все тач-сценарии проверяют пустоту.
+    void touchDeliveryAndDrawerFollowProbe()
+    {
+        QQmlApplicationEngine engine;
+        engine.loadData(R"QML(
+import QtQuick
+import QtQuick.Controls
+
+ApplicationWindow {
+    id: w
+    width: 400
+    height: 400
+    visible: true
+    property int taps: 0
+    Rectangle { anchors.fill: parent }
+    TapHandler { onTapped: w.taps++ }
+    Drawer {
+        id: drawer
+        objectName: "probeDrawer"
+        width: 300
+        height: w.height
+        interactive: true
+        dragMargin: 24
+        Rectangle { anchors.fill: parent }
+    }
+}
+)QML", QUrl(QStringLiteral("qrc:/probe.qml")));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+        QVERIFY(window != nullptr);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        dragTouch(window, QPoint(20, 200), QPoint(20, 200));
+        QTest::qWait(100);
+        QCOMPARE(window->property("taps").toInt(), 1);
+
+        auto *drawer = window->findChild<QObject *>(QStringLiteral("probeDrawer"));
+        QVERIFY(drawer != nullptr);
+        auto sequence = QTest::touchEvent(window, &m_touchScreen, false);
+        sequence.press(0, QPoint(20, 200));
+        sequence.commit();
+        QTest::qWait(30);
+        qreal tracked = 0.0;
+        for (int x = 40; x <= 150; x += 22) {
+            sequence.move(0, QPoint(x, 200));
+            sequence.commit();
+            QTest::qWait(20);
+            tracked = qMax(tracked, drawer->property("position").toReal());
+        }
+        sequence.release(0, QPoint(150, 200));
+        sequence.commit();
+        QTest::qWait(400);
+        QVERIFY(tracked > 0.1); // Drawer следует за пальцем во время свайпа
+        QCOMPARE(drawer->property("position").toReal(), 1.0);
+    }
+
     void initTestCase()
     {
         QVERIFY(m_settingsDirectory.isValid());
@@ -92,6 +178,11 @@ private slots:
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDirectory.path());
         QQuickStyle::setStyle(QStringLiteral("Fusion"));
+        // QTest доставляет тач только от зарегистрированных устройств
+        // (QWindowSystemInterface отбрасывает события незарегистрированных).
+        // Деструктор устройства сам снимает его с регистрации.
+        QWindowSystemInterface::registerInputDevice(&m_touchScreen);
+        QWindowSystemInterface::registerInputDevice(&m_touchPad);
     }
 
     void init()
@@ -105,27 +196,60 @@ private slots:
     {
         m_window = nullptr;
         m_engine.reset();
+        m_androidGestures.reset();
+        m_systemBars.reset();
         m_adapter.reset();
         m_repository.reset();
         QCoreApplication::processEvents();
+    }
+
+    void enableAndroidSwipe(QObject *drawer)
+    {
+        QVERIFY(drawer != nullptr);
+        drawer->setProperty("interactive", true);
+        QVERIFY(drawer->property("interactive").toBool());
+    }
+
+    void dragTouchSlow(QQuickWindow *window, const QPoint &start, const QPoint &end, int steps = 8)
+    {
+        auto sequence = QTest::touchEvent(window, &m_touchScreen, false);
+        sequence.press(0, start);
+        sequence.commit();
+        QTest::qWait(30);
+        for (int step = 1; step <= steps; ++step) {
+            const QPoint point = start + (end - start) * step / steps;
+            sequence.move(0, point);
+            sequence.commit();
+            QTest::qWait(30);
+        }
+        sequence.release(0, end);
+        sequence.commit();
     }
 
     void drawerDesktopMouseDisabled()
     {
         loadMain();
         auto *drawer = m_window->findChild<QObject *>(QStringLiteral("navigationDrawer"));
-        auto *touchOpenArea = m_window->findChild<QQuickItem *>(QStringLiteral("navigationTouchOpenArea"));
+        auto *history = m_window->findChild<QObject *>(QStringLiteral("historyDrawer"));
         QVERIFY(drawer != nullptr);
-        QVERIFY(touchOpenArea != nullptr);
+        QVERIFY(history != nullptr);
         QVERIFY(!drawer->property("interactive").toBool());
-        QCOMPARE(drawer->property("dragMargin").toReal(), 0.0);
-        QCOMPARE(touchOpenArea->x(), 48.0);
-        QCOMPARE(touchOpenArea->width(), 80.0);
-        QCOMPARE(touchOpenArea->property("openFraction").toReal(), 0.24);
-        QVERIFY(!touchOpenArea->isVisible());
+        QVERIFY(!history->property("interactive").toBool());
+        const qreal edgeMargin = drawer->property("dragMargin").toReal();
+        QVERIFY(edgeMargin >= 8.0 && edgeMargin <= 96.0);
+        const qreal touchSlop = drawer->property("touchSlop").toReal();
+        QVERIFY(touchSlop >= 4.0 && touchSlop <= 32.0);
         QCOMPARE(m_window->property("currentPage").toString(), QStringLiteral("home"));
 
-        dragMouse(m_window, QPoint(20, 300), QPoint(260, 300));
+        dragMouse(m_window, QPoint(10, 300), QPoint(260, 300));
+        QTest::qWait(250);
+        QCOMPARE(drawer->property("position").toReal(), 0.0);
+        dragMouse(m_window, QPoint(490, 300), QPoint(240, 300));
+        QTest::qWait(250);
+        QCOMPARE(history->property("position").toReal(), 0.0);
+
+        discoverTouchScreen(QPoint(250, 29));
+        dragTouchSlow(m_window, QPoint(10, 300), QPoint(260, 300));
         QTest::qWait(250);
         QCOMPARE(drawer->property("position").toReal(), 0.0);
 
@@ -139,7 +263,6 @@ private slots:
         m_window->resize(1000, 650);
         QTRY_VERIFY(!m_window->property("compact").toBool());
         QVERIFY(!drawer->property("interactive").toBool());
-        QCOMPARE(drawer->property("dragMargin").toReal(), 0.0);
     }
 
     void touchCancelAndKeyboardFocus()
@@ -170,6 +293,329 @@ private slots:
         QTRY_VERIFY(button->property("activeFocus").toBool());
         button->setFocus(false, Qt::TabFocusReason);
         QTRY_VERIFY(!button->property("activeFocus").toBool());
+    }
+
+    void touchSwipeDeadZoneDoesNotMoveDrawer()
+    {
+        loadMain();
+        auto *drawer = m_window->findChild<QObject *>(QStringLiteral("navigationDrawer"));
+        QVERIFY(drawer);
+        enableAndroidSwipe(drawer);
+        discoverTouchScreen(QPoint(250, 29));
+
+        auto sequence = QTest::touchEvent(m_window, &m_touchScreen, false);
+        sequence.press(0, QPoint(8, 300));
+        sequence.commit();
+        QTest::qWait(30);
+        // Смещение внутри мёртвой зоны (slop): жест не захватывается.
+        sequence.move(0, QPoint(12, 300));
+        sequence.commit();
+        QTest::qWait(50);
+        QCOMPARE(drawer->property("position").toReal(), 0.0);
+        sequence.release(0, QPoint(12, 300));
+        sequence.commit();
+        QTest::qWait(250);
+        QCOMPARE(drawer->property("position").toReal(), 0.0);
+        QVERIFY(!drawer->property("opened").toBool());
+
+        // Микродвижение из центра экрана тоже не запускает жест.
+        auto centerTap = QTest::touchEvent(m_window, &m_touchScreen, false);
+        centerTap.press(0, QPoint(250, 300));
+        centerTap.commit();
+        QTest::qWait(30);
+        centerTap.move(0, QPoint(254, 302));
+        centerTap.commit();
+        QTest::qWait(50);
+        centerTap.release(0, QPoint(254, 302));
+        centerTap.commit();
+        QTest::qWait(200);
+        QCOMPARE(drawer->property("position").toReal(), 0.0);
+    }
+
+    void touchCenterSwipeOpensNavigation()
+    {
+        loadMain();
+        auto *drawer = m_window->findChild<QObject *>(QStringLiteral("navigationDrawer"));
+        QVERIFY(drawer);
+        enableAndroidSwipe(drawer);
+        discoverTouchScreen(QPoint(250, 29));
+
+        // Большая зона свайпа: горизонтальный жест из центра экрана открывает меню.
+        dragTouchSlow(m_window, QPoint(220, 350), QPoint(430, 350));
+        QTRY_VERIFY(drawer->property("opened").toBool());
+    }
+
+    void touchSwipeBelowThresholdSnapsBack()
+    {
+        loadMain();
+        auto *drawer = m_window->findChild<QObject *>(QStringLiteral("navigationDrawer"));
+        QVERIFY(drawer);
+        enableAndroidSwipe(drawer);
+        discoverTouchScreen(QPoint(250, 29));
+
+        const int menuWidth = drawer->property("drawerWidth").toReal();
+        // Тянем меньше 40% ширины и отпускаем без флика — меню закрывается обратно.
+        dragTouchSlow(m_window, QPoint(8, 300), QPoint(8 + int(menuWidth * 0.2), 300), 10);
+        QTRY_VERIFY(!drawer->property("settling").toBool());
+        QCOMPARE(drawer->property("position").toReal(), 0.0);
+        QVERIFY(!drawer->property("opened").toBool());
+    }
+
+    void touchSwipeTracksFingerAndSettles()
+    {
+        loadMain();
+        auto *drawer = m_window->findChild<QObject *>(QStringLiteral("navigationDrawer"));
+        QVERIFY(drawer);
+        enableAndroidSwipe(drawer);
+        discoverTouchScreen(QPoint(250, 29));
+
+        const int menuWidth = drawer->property("drawerWidth").toReal();
+        QVERIFY(menuWidth > 60.0);
+        const int openEnd = 8 + int(menuWidth * 0.55);
+        auto sequence = QTest::touchEvent(m_window, &m_touchScreen, false);
+        sequence.press(0, QPoint(8, 300));
+        sequence.commit();
+        QTest::qWait(30);
+        bool followed = false;
+        for (int x = 30; x <= openEnd; x += 20) {
+            sequence.move(0, QPoint(x, 300));
+            sequence.commit();
+            QTest::qWait(25);
+            if (drawer->property("position").toReal() > 0.15)
+                followed = true;
+        }
+        QVERIFY(followed);
+        sequence.release(0, QPoint(openEnd, 300));
+        sequence.commit();
+        QTRY_VERIFY(drawer->property("settling").toBool());
+        QTRY_VERIFY(drawer->property("opened").toBool());
+        QTRY_VERIFY(!drawer->property("settling").toBool());
+        QCOMPARE(drawer->property("position").toReal(), 1.0);
+
+        // Закрытие свайпом влево по открытому меню: следует за пальцем и закрывается.
+        const int closeStart = menuWidth - 8;
+        const int closeEnd = int(menuWidth * 0.35);
+        auto closing = QTest::touchEvent(m_window, &m_touchScreen, false);
+        closing.press(0, QPoint(closeStart, 300));
+        closing.commit();
+        QTest::qWait(30);
+        bool closingFollowed = false;
+        for (int x = closeStart - 20; x >= closeEnd; x -= 20) {
+            closing.move(0, QPoint(x, 300));
+            closing.commit();
+            QTest::qWait(25);
+            if (drawer->property("position").toReal() < 0.85)
+                closingFollowed = true;
+        }
+        QVERIFY(closingFollowed);
+        closing.release(0, QPoint(closeEnd, 300));
+        closing.commit();
+        QTRY_VERIFY(!drawer->property("settling").toBool());
+        QCOMPARE(drawer->property("position").toReal(), 0.0);
+        QVERIFY(!drawer->property("opened").toBool());
+    }
+
+    void touchVerticalScrollAtEdgeDoesNotDragDrawer()
+    {
+        loadMain();
+        auto *drawer = m_window->findChild<QObject *>(QStringLiteral("navigationDrawer"));
+        QVERIFY(drawer);
+        enableAndroidSwipe(drawer);
+        discoverTouchScreen(QPoint(250, 29));
+
+        auto sequence = QTest::touchEvent(m_window, &m_touchScreen, false);
+        sequence.press(0, QPoint(8, 550));
+        sequence.commit();
+        QTest::qWait(30);
+        for (int y = 500; y >= 250; y -= 50) {
+            sequence.move(0, QPoint(8, y));
+            sequence.commit();
+            QTest::qWait(30);
+            QCOMPARE(drawer->property("position").toReal(), 0.0);
+        }
+        sequence.release(0, QPoint(8, 250));
+        sequence.commit();
+        QTest::qWait(250);
+        QCOMPARE(drawer->property("position").toReal(), 0.0);
+        QVERIFY(!drawer->property("opened").toBool());
+    }
+
+    void touchSwipeOverMenuButtonDoesNotNavigate()
+    {
+        loadMain();
+        auto *drawer = m_window->findChild<QObject *>(QStringLiteral("navigationDrawer"));
+        auto *navigation = m_window->findChild<QQuickItem *>(QStringLiteral("drawerNavigation"));
+        QVERIFY(drawer && navigation);
+        auto *button = navigation->findChild<QQuickItem *>(QStringLiteral("notificationsMenuButton"));
+        QVERIFY(button != nullptr);
+
+        QVERIFY(QMetaObject::invokeMethod(drawer, "open"));
+        QTRY_VERIFY(drawer->property("opened").toBool());
+        const QPoint buttonCenter = centerOf(button);
+        QVERIFY(QMetaObject::invokeMethod(drawer, "close"));
+        QTRY_VERIFY(!drawer->property("settling").toBool());
+
+        enableAndroidSwipe(drawer);
+        discoverTouchScreen(QPoint(250, 29));
+
+        const QPoint overButton(buttonCenter.x() + 40, buttonCenter.y());
+        dragTouchSlow(m_window, QPoint(8, buttonCenter.y()), overButton);
+        QTRY_VERIFY(drawer->property("opened").toBool());
+        QCOMPARE(m_window->property("currentPage").toString(), QStringLiteral("home"));
+        QVERIFY(!button->property("down").toBool());
+    }
+
+    void touchRightEdgeOpensHistoryAndSwipeClosesIt()
+    {
+        loadMain();
+        m_window->setProperty("currentPage", QStringLiteral("diary"));
+        auto *navigation = m_window->findChild<QObject *>(QStringLiteral("navigationDrawer"));
+        auto *history = m_window->findChild<QObject *>(QStringLiteral("historyDrawer"));
+        QVERIFY(navigation && history);
+        enableAndroidSwipe(navigation);
+        enableAndroidSwipe(history);
+        discoverTouchScreen(QPoint(250, 29));
+
+        const int width = m_window->width();
+        const int historyWidth = history->property("drawerWidth").toReal();
+        const int endX = width - int(historyWidth * 0.55);
+
+        auto sequence = QTest::touchEvent(m_window, &m_touchScreen, false);
+        sequence.press(0, QPoint(width - 6, 300));
+        sequence.commit();
+        QTest::qWait(30);
+        bool followed = false;
+        for (int x = width - 30; x >= endX; x -= 20) {
+            sequence.move(0, QPoint(x, 300));
+            sequence.commit();
+            QTest::qWait(25);
+            if (history->property("position").toReal() > 0.15)
+                followed = true;
+        }
+        QVERIFY(followed);
+        sequence.release(0, QPoint(endX, 300));
+        sequence.commit();
+        QTRY_VERIFY(history->property("opened").toBool());
+        QTRY_VERIFY(!history->property("settling").toBool());
+        QCOMPARE(navigation->property("position").toReal(), 0.0);
+
+        // Свайп слева направо по открытой истории закрывает её.
+        const int closeStart = width - historyWidth + 8;
+        dragTouchSlow(m_window, QPoint(closeStart, 300),
+            QPoint(closeStart + int(historyWidth * 0.65), 300));
+        QTRY_VERIFY(history->property("position").toReal() < 0.05);
+        QTRY_VERIFY(!history->property("settling").toBool());
+        QCOMPARE(history->property("position").toReal(), 0.0);
+        QVERIFY(!history->property("opened").toBool());
+    }
+
+    void drawerOverlayTapAndCloseButton()
+    {
+        loadMain();
+        auto *drawer = m_window->findChild<QObject *>(QStringLiteral("navigationDrawer"));
+        auto *navigation = m_window->findChild<QQuickItem *>(QStringLiteral("drawerNavigation"));
+        QVERIFY(drawer && navigation);
+        auto *closeButton = navigation->findChild<QQuickItem *>(QStringLiteral("navigationCloseButton"));
+        auto *overlay = m_window->findChild<QQuickItem *>(QStringLiteral("swipeDrawerOverlay"));
+        QVERIFY(closeButton && overlay);
+
+        QVERIFY(QMetaObject::invokeMethod(drawer, "open"));
+        QTRY_VERIFY(drawer->property("opened").toBool());
+        QVERIFY(closeButton->property("visible").toBool());
+
+        QVERIFY(QMetaObject::invokeMethod(drawer, "open"));
+        QTRY_VERIFY(drawer->property("opened").toBool());
+        QVERIFY(overlay->property("opacity").toReal() > 0.3);
+        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier,
+            QPoint(m_window->width() - 40, 300));
+        QTRY_VERIFY(!drawer->property("settling").toBool());
+        QCOMPARE(drawer->property("position").toReal(), 0.0);
+
+        QVERIFY(QMetaObject::invokeMethod(drawer, "open"));
+        QTRY_VERIFY(drawer->property("opened").toBool());
+        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, centerOf(closeButton));
+        QTRY_VERIFY(!drawer->property("settling").toBool());
+        QCOMPARE(drawer->property("position").toReal(), 0.0);
+    }
+
+    void backKeyClosesOpenDrawers()
+    {
+        loadMain();
+        auto *navigation = m_window->findChild<QObject *>(QStringLiteral("navigationDrawer"));
+        auto *history = m_window->findChild<QObject *>(QStringLiteral("historyDrawer"));
+        QVERIFY(navigation && history);
+
+        QVERIFY(QMetaObject::invokeMethod(navigation, "open"));
+        QTRY_VERIFY(navigation->property("opened").toBool());
+        QVERIFY(m_androidGestures->backEnabled());
+        QSignalSpy backSpy(m_androidGestures.get(), &AndroidGestures::backPressed);
+        m_androidGestures->setBackEnabled(true);
+        QTest::keyClick(m_window, Qt::Key_Back);
+        QTRY_VERIFY(!navigation->property("settling").toBool());
+        QCOMPARE(navigation->property("position").toReal(), 0.0);
+
+        m_window->setProperty("currentPage", QStringLiteral("diary"));
+        QVERIFY(QMetaObject::invokeMethod(history, "open"));
+        QTRY_VERIFY(history->property("opened").toBool());
+        QTest::keyClick(m_window, Qt::Key_Back);
+        QTRY_VERIFY(!history->property("settling").toBool());
+        QCOMPARE(history->property("position").toReal(), 0.0);
+        QTRY_VERIFY(!m_androidGestures->backEnabled());
+    }
+
+    void touchFlickOpensAndClosesNavigationQuickly()
+    {
+        loadMain();
+        auto *drawer = m_window->findChild<QObject *>(QStringLiteral("navigationDrawer"));
+        QVERIFY(drawer);
+        enableAndroidSwipe(drawer);
+        discoverTouchScreen(QPoint(250, 29));
+
+        auto flick = [this](const QPoint &start, int dx) {
+            auto sequence = QTest::touchEvent(m_window, &m_touchScreen, false);
+            sequence.press(0, start);
+            sequence.commit();
+            for (int step = 1; step <= 4; ++step) {
+                sequence.move(0, start + QPoint(step * dx / 4, 0));
+                sequence.commit();
+                QTest::qWait(10);
+            }
+            sequence.release(0, start + QPoint(dx, 0));
+            sequence.commit();
+        };
+
+        // Короткий флик вправо (< 40% ширины) открывает меню.
+        const int menuWidth = drawer->property("drawerWidth").toReal();
+        flick(QPoint(120, 320), 30);
+        QTRY_VERIFY(drawer->property("opened").toBool());
+        QTRY_VERIFY(!drawer->property("settling").toBool());
+
+        // Такой же короткий флик влево (< 40% ширины) закрывает меню.
+        flick(QPoint(int(menuWidth) - 30, 320), -30);
+        QTRY_VERIFY(!drawer->property("opened").toBool());
+        QTRY_VERIFY(!drawer->property("settling").toBool());
+        QCOMPARE(drawer->property("position").toReal(), 0.0);
+    }
+
+    void drawerSwipeLockedDuringAnimation()
+    {
+        loadMain();
+        auto *drawer = m_window->findChild<QObject *>(QStringLiteral("navigationDrawer"));
+        QVERIFY(drawer);
+        enableAndroidSwipe(drawer);
+
+        // Свайп во время анимации доводки не запускает второй жест.
+        QVERIFY(QMetaObject::invokeMethod(drawer, "open"));
+        QTRY_VERIFY(drawer->property("settling").toBool());
+        dragTouchSlow(m_window, QPoint(180, 250), QPoint(8, 250), 3);
+        QTRY_VERIFY(!drawer->property("settling").toBool());
+        QCOMPARE(drawer->property("position").toReal(), 1.0);
+
+        QVERIFY(QMetaObject::invokeMethod(drawer, "close"));
+        QTRY_VERIFY(drawer->property("settling").toBool());
+        dragTouchSlow(m_window, QPoint(8, 250), QPoint(200, 250), 3);
+        QTRY_VERIFY(!drawer->property("settling").toBool());
+        QCOMPARE(drawer->property("position").toReal(), 0.0);
     }
 
     void devicesWheelTouchpadAndMouseDrag()
@@ -298,6 +744,153 @@ ApplicationWindow {
         dragMouse(window, buttonStart, QPoint(buttonStart.x(), 3));
         QTRY_VERIFY(flickable->property("contentY").toReal() > beforeButtonDrag);
         QCOMPARE(window->property("buttonClicks").toInt(), 1);
+    }
+
+    void touchSwipeDoesNotActivateButtonOrFocusField()
+    {
+        QQmlApplicationEngine engine;
+        engine.loadData(R"QML(
+import QtQuick
+import QtQuick.Controls
+import ThatDoIt
+
+ApplicationWindow {
+    id: window
+    width: 360
+    height: 300
+    visible: true
+    color: Theme.window
+    property int buttonClicks: 0
+
+    AppFlickable {
+        id: flickable
+        objectName: "touchFixtureFlickable"
+        anchors.fill: parent
+        contentHeight: 700
+
+        Item {
+            width: parent.width
+            height: 700
+
+            AppField {
+                id: field
+                objectName: "touchFixtureField"
+                x: 20
+                y: 20
+                width: parent.width - 40
+                text: "abcdefgh"
+            }
+
+            AppButton {
+                id: button
+                objectName: "touchFixtureButton"
+                x: 20
+                y: 80
+                width: 220
+                text: "Test"
+                onClicked: window.buttonClicks++
+            }
+
+            Rectangle {
+                objectName: "touchFixtureDragArea"
+                x: 20
+                y: 140
+                width: parent.width - 40
+                height: 540
+                color: Theme.surfaceMuted
+            }
+        }
+    }
+
+    // Оверлей обнаружения сенсорного экрана поверх контента: первое касание
+    // включает тач-режим (пассивный захват не мешает прокрутке и тапам).
+    Item {
+        anchors.fill: parent
+        TapHandler {
+            acceptedDevices: PointerDevice.TouchScreen
+            onPressedChanged: {
+                if (pressed && Theme.touchPointer === null && point.device !== null)
+                    Theme.touchPointer = point.device
+            }
+        }
+    }
+}
+)QML", QUrl(QStringLiteral("qrc:/qt/qml/ThatDoIt/InteractionFixture.qml")));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+        QVERIFY(window != nullptr);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto *flickable = window->findChild<QQuickItem *>(QStringLiteral("touchFixtureFlickable"));
+        auto *field = window->findChild<QQuickItem *>(QStringLiteral("touchFixtureField"));
+        auto *button = window->findChild<QQuickItem *>(QStringLiteral("touchFixtureButton"));
+        auto *dragArea = window->findChild<QQuickItem *>(QStringLiteral("touchFixtureDragArea"));
+        QVERIFY(flickable && field && button && dragArea);
+
+        // Первое касание включает тач-режим.
+        const QPoint blank = dragArea->mapToScene(QPointF(40, 40)).toPoint();
+        QVERIFY(window->height() > blank.y());
+        auto sequence = QTest::touchEvent(window, &m_touchScreen, false);
+        sequence.press(0, blank);
+        sequence.commit();
+        QTest::qWait(50);
+        sequence.release(0, blank);
+        sequence.commit();
+
+        // Чистый тап по кнопке работает.
+        const QPoint buttonCenter = centerOf(button);
+        dragTouch(window, buttonCenter, buttonCenter);
+        QTRY_COMPARE(window->property("buttonClicks").toInt(), 1);
+
+        // Зажатие кнопки со смещением больше мёртвой зоны (возврат в пределы
+        // кнопки перед отпусканием) не активирует её.
+        auto swipe = QTest::touchEvent(window, &m_touchScreen, false);
+        swipe.press(0, buttonCenter);
+        swipe.commit();
+        QTest::qWait(30);
+        swipe.move(0, buttonCenter + QPoint(0, 20));
+        swipe.commit();
+        QTest::qWait(50);
+        swipe.move(0, buttonCenter);
+        swipe.commit();
+        QTest::qWait(30);
+        swipe.release(0, buttonCenter);
+        swipe.commit();
+        QTest::qWait(150);
+        QCOMPARE(window->property("buttonClicks").toInt(), 1);
+        QVERIFY(!button->property("down").toBool());
+
+        // Свайп, начавшийся на кнопке и ушедший в прокрутку списка,
+        // не кликает по кнопке.
+        const double beforeListDrag = flickable->property("contentY").toReal();
+        dragTouch(window, buttonCenter, QPoint(buttonCenter.x(), buttonCenter.y() - 120));
+        QTest::qWait(150);
+        QCOMPARE(window->property("buttonClicks").toInt(), 1);
+        QVERIFY(flickable->property("contentY").toReal() > beforeListDrag + 30.0);
+
+        // Зажатие поля со смещением не ставит фокус (клавиатуру).
+        const QPoint fieldCenter = centerOf(field);
+        auto fieldSwipe = QTest::touchEvent(window, &m_touchScreen, false);
+        fieldSwipe.press(0, fieldCenter);
+        fieldSwipe.commit();
+        QTest::qWait(30);
+        fieldSwipe.move(0, fieldCenter + QPoint(0, 24));
+        fieldSwipe.commit();
+        QTest::qWait(50);
+        fieldSwipe.release(0, fieldCenter + QPoint(0, 24));
+        fieldSwipe.commit();
+        QTest::qWait(150);
+        QVERIFY(!field->property("activeFocus").toBool());
+        QVERIFY(window->activeFocusItem() != field);
+
+        // Чистый тап по полю ставит фокус. Перед тапом возвращаем прокрутку
+        // наверх и пересчитываем центр: список сдвинулся после жестов выше.
+        flickable->setProperty("contentY", 0.0);
+        QTest::qWait(50);
+        const QPoint fieldTap = centerOf(field);
+        QVERIFY(fieldTap.y() > 0 && fieldTap.y() < window->height());
+        dragTouch(window, fieldTap, fieldTap);
+        QTRY_VERIFY(field->property("activeFocus").toBool());
     }
 };
 

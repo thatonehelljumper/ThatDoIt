@@ -39,8 +39,8 @@ if(ANDROID)
 endif()
 
 foreach(qml_file IN ITEMS
-        Main.qml Theme.qml AppButton.qml AppField.qml AppFlickable.qml AppCheckBox.qml AppSwitch.qml AppComboBox.qml AppScrollBar.qml AppDialog.qml
-        NavigationPane.qml EntryRow.qml AttachmentList.qml
+        Main.qml Theme.qml AppButton.qml AppField.qml AppFlickable.qml AppTapHandler.qml AppCheckBox.qml AppSwitch.qml AppComboBox.qml AppScrollBar.qml AppDialog.qml
+        SwipeDrawer.qml NavigationPane.qml EntryRow.qml AttachmentList.qml
         DayView.qml HistoryPanel.qml HomeView.qml PlannerView.qml TaskPanel.qml
         SearchView.qml NotificationsView.qml ConflictView.qml DevicesView.qml SettingsView.qml)
     set_source_files_properties("src/ui/${qml_file}" PROPERTIES QT_RESOURCE_ALIAS "${qml_file}")
@@ -56,11 +56,13 @@ qt_add_qml_module(ThatDoIt
         src/ui/AppButton.qml
         src/ui/AppField.qml
         src/ui/AppFlickable.qml
+        src/ui/AppTapHandler.qml
         src/ui/AppCheckBox.qml
         src/ui/AppSwitch.qml
         src/ui/AppComboBox.qml
         src/ui/AppScrollBar.qml
         src/ui/AppDialog.qml
+        src/ui/SwipeDrawer.qml
         src/ui/NavigationPane.qml
         src/ui/EntryRow.qml
         src/ui/AttachmentList.qml
@@ -93,6 +95,13 @@ target_link_libraries(ThatDoIt PRIVATE
 set_target_properties(ThatDoIt PROPERTIES
     WIN32_EXECUTABLE TRUE
 )
+
+if(ANDROID)
+    # Свой манифест и ресурсы (тема окна, стили системных полос).
+    set_target_properties(ThatDoIt PROPERTIES
+        QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android"
+    )
+endif()
 
 include(CTest)
 if(BUILD_TESTING AND NOT ANDROID)

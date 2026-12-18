@@ -12,6 +12,19 @@ ComboBox {
     bottomPadding: 8
     hoverEnabled: true
 
+    // На сенсорном экране список открывается только чистым тапом:
+    // зажатие с уводом пальца (прокрутка экрана) не открывает выпадающий
+    // список и не оставляет подсветку.
+    AppTapHandler {
+        enabled: Theme.isTouch && control.enabled
+        gesturePolicy: TapHandler.DragWithinBounds
+        onTapped: {
+            if (slopExceeded) return
+            if (control.popup.visible) control.popup.close()
+            else control.popup.open()
+        }
+    }
+
     delegate: ItemDelegate {
         // required-свойства: без объявления modelData DelegateModel не
         // подставляет элемент массива в делегат, и текст пунктов остаётся пустым.

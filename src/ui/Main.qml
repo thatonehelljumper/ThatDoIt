@@ -24,6 +24,7 @@ ApplicationWindow {
     readonly property bool taskInline: selectedTaskId !== "" && !showThirdArea
     readonly property bool rightAreaVisible: showThirdArea &&
         (selectedTaskId !== "" || currentPage === "diary" || currentPage === "category")
+    readonly property bool hasHistoryPage: currentPage === "diary" || currentPage === "category"
 
     Binding {
         target: Theme
@@ -36,6 +37,18 @@ ApplicationWindow {
         property: "accentColor"
         value: appRepository.accentColor
         restoreMode: Binding.RestoreNone
+    }
+
+    Connections {
+        target: Theme
+        function onAccentColorChanged() { window.applySystemBars() }
+        function onDarkChanged() { window.applySystemBars() }
+        function onTouchPointerChanged() { window.applySystemBars() }
+    }
+
+    Component.onCompleted: {
+        window.applySystemBars()
+        window.updateAndroidGestures()
     }
 
     palette.window: Theme.surface
@@ -147,6 +160,50 @@ ApplicationWindow {
         }
     }
 
+    // Мобильная шапка и системные полосы Android красятся в акцент темы
+    // (с контрастными иконками); на ПК и до первого касания — обычная.
+    readonly property bool accentChrome: window.compact && Qt.platform.os === "android"
+        && Theme.isTouch
+
+    function applySystemBars() {
+        if (typeof systemBars === "undefined" || !systemBars)
+            return
+        // Статус-бар и навигация — в цвета поверхности темы (без акцента),
+        // иконки контрастные. Акцентным остаётся только компактная шапка.
+        systemBars.apply(Theme.surface, Theme.systemBarsFill, Theme.dark, Theme.dark)
+    }
+
+    function updateAndroidGestures() {
+        if (typeof androidGestures === "undefined" || !androidGestures)
+            return
+        const isAndroid = Qt.platform.os === "android"
+        const navClosed = !navigationDrawer.openLatch && !navigationDrawer.settling
+        const histClosed = !historyDrawer.openLatch && !historyDrawer.settling
+        androidGestures.backEnabled = navigationDrawer.position > 0 || historyDrawer.position > 0
+        androidGestures.setEdgeSwipeZones(
+            isAndroid && window.compact && navClosed,
+            isAndroid && !window.showThirdArea && window.hasHistoryPage && navClosed && histClosed,
+            32)
+    }
+
+    function closeTopDrawer() {
+        if (historyDrawer.position > 0)
+            historyDrawer.close()
+        else if (navigationDrawer.position > 0)
+            navigationDrawer.close()
+    }
+
+    onCompactChanged: window.applySystemBars()
+    onCurrentPageChanged: window.updateAndroidGestures()
+    onWidthChanged: {
+        window.applySystemBars()
+        window.updateAndroidGestures()
+    }
+    onHeightChanged: {
+        window.applySystemBars()
+        window.updateAndroidGestures()
+    }
+
     RowLayout {
         anchors.fill: parent
         spacing: 0
@@ -184,22 +241,22 @@ ApplicationWindow {
                     visible: window.compact
                     Layout.fillWidth: true
                     implicitHeight: 58
-                    color: Theme.surface
-                    border.color: Theme.border
+                    color: window.accentChrome ? Theme.accent : Theme.surface
+                    border.color: window.accentChrome ? Theme.accent : Theme.border
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 10
                         anchors.rightMargin: 18
                         AppButton {
                             text: "☰"
-                            variant: "ghost"
+                            variant: window.accentChrome ? "primary" : "ghost"
                             implicitWidth: 42
                             Accessible.name: qsTr("Открыть навигацию")
                             onClicked: navigationDrawer.open()
                         }
                         Text {
                             text: window.pageTitle()
-                            color: Theme.text
+                            color: window.accentChrome ? Theme.onAccent : Theme.text
                             font.pixelSize: 18
                             font.bold: true
                             elide: Text.ElideRight
@@ -295,48 +352,90 @@ ApplicationWindow {
         }
     }
 
+    // Единый верхний слой свайпа (только Android): зона и обработчик одни и те
+    // же для открытия и закрытия, поверх контента и открытых панелей. Тапы
+    // проходят сквозь него (оверлей и кнопка закрытия работают), вертикальная
+    // прокрутка списков не перехватывается (yAxis выключен).
     Item {
-        id: navigationTouchOpenArea
-        objectName: "navigationTouchOpenArea"
+        id: swipeOverlay
+        objectName: "swipeOverlay"
         parent: window.contentItem
-        x: 48
-        z: 100
-        width: 80
-        height: parent.height
-        visible: window.compact && Qt.platform.os === "android" && !navigationDrawer.visible
-        readonly property real openFraction: 0.24
+        z: 96
+        anchors.fill: parent
+        property var swipeTarget: null
+        readonly property real touchSlop: Math.round(Theme.swipeSlopDp * navigationDrawer.dpScale)
 
         DragHandler {
+            id: swipeDrag
+            objectName: "swipeDrag"
             acceptedDevices: PointerDevice.TouchScreen
+            enabled: (navigationDrawer.interactive || historyDrawer.interactive)
+                && !navigationDrawer.settling && !historyDrawer.settling
             target: null
-            xAxis.enabled: true
             yAxis.enabled: false
-            enabled: navigationTouchOpenArea.visible
-            property bool opening: false
-            onActiveChanged: if (!active) opening = false
-            onTranslationChanged: {
-                if (active && !opening
-                    && activeTranslation.x >= navigationDrawer.width * navigationTouchOpenArea.openFraction) {
-                    opening = true
-                    navigationDrawer.open()
+            dragThreshold: swipeOverlay.touchSlop
+            grabPermissions: PointerHandler.CanTakeOverFromAnything
+            onActiveChanged: {
+                if (active) {
+                    const dx = centroid.scenePosition.x - centroid.scenePressPosition.x
+                    if (historyDrawer.position > 0.5)
+                        swipeOverlay.swipeTarget = historyDrawer
+                    else if (navigationDrawer.position > 0.5)
+                        swipeOverlay.swipeTarget = navigationDrawer
+                    else
+                        swipeOverlay.swipeTarget = dx > 0 ? navigationDrawer
+                            : (historyDrawer.interactive ? historyDrawer : null)
+                    if (swipeOverlay.swipeTarget) {
+                        swipeOverlay.swipeTarget.beginDrag(centroid.scenePressPosition.x)
+                        swipeOverlay.swipeTarget.updateDrag(centroid.scenePosition.x)
+                    }
+                } else if (swipeOverlay.swipeTarget) {
+                    swipeOverlay.swipeTarget.endDrag(centroid.scenePosition.x, centroid.velocity.x)
+                    swipeOverlay.swipeTarget = null
                 }
+            }
+            onTranslationChanged: {
+                if (active && swipeOverlay.swipeTarget)
+                    swipeOverlay.swipeTarget.updateDrag(centroid.scenePosition.x)
+            }
+            onCanceled: {
+                if (swipeOverlay.swipeTarget) {
+                    swipeOverlay.swipeTarget.cancelDrag()
+                    swipeOverlay.swipeTarget = null
+                }
+            }
+        }
+
+        // Первый сенсорный контакт включает тач-режим интерфейса.
+        TapHandler {
+            acceptedDevices: PointerDevice.TouchScreen
+            onPressedChanged: {
+                if (pressed && Theme.touchPointer === null && point.device !== null)
+                    Theme.touchPointer = point.device
             }
         }
     }
 
-    Drawer {
+    // Боковое меню навигации (только Android): свайп слева направо от края или
+    // из центра открывает, свайп справа налево закрывает.
+    SwipeDrawer {
         id: navigationDrawer
         objectName: "navigationDrawer"
+        parent: window.contentItem
+        z: 90
+        anchors.fill: parent
         edge: Qt.LeftEdge
-        width: Math.min(window.width * 0.86, 310)
-        height: window.height
-        interactive: window.compact && Qt.platform.os === "android" && visible
-        dragMargin: 0
+        builtInGestures: false
+        interactive: window.compact && Qt.platform.os === "android"
+        onOpenLatchChanged: window.updateAndroidGestures()
+        onSettlingChanged: window.updateAndroidGestures()
+
         NavigationPane {
             objectName: "drawerNavigation"
             anchors.fill: parent
             currentPage: window.currentPage
             currentSpaceId: window.selectedSpaceId
+            closeVisible: true
             onNavigateRequested: function(page) { window.navigate(page) }
             onSpaceRequested: function(spaceId) { window.openSpace(spaceId) }
             onCreateCategoryRequested: {
@@ -350,15 +449,28 @@ ApplicationWindow {
                 categoryDialog.categoryName = currentName
                 categoryDialog.open()
             }
+            onCloseRequested: navigationDrawer.close()
         }
     }
 
-    Drawer {
+    // Панель истории (только Android): свайп справа налево от края или из
+    // центра при закрытой навигации открывает историю, свайп вправо закрывает.
+    SwipeDrawer {
         id: historyDrawer
+        objectName: "historyDrawer"
+        parent: window.contentItem
+        z: 91
+        anchors.fill: parent
         edge: Qt.RightEdge
-        width: Math.min(window.width * 0.92, 360)
-        height: window.height
+        builtInGestures: false
+        drawerWidth: Math.min(window.width * 0.92, Math.round(360 * dpScale))
+        interactive: !window.showThirdArea && Qt.platform.os === "android"
+            && window.hasHistoryPage
+        onOpenLatchChanged: window.updateAndroidGestures()
+        onSettlingChanged: window.updateAndroidGestures()
+
         HistoryPanel {
+            objectName: "drawerHistoryPanel"
             anchors.fill: parent
             spaceId: window.selectedSpaceId
             selectedDate: window.selectedDate
@@ -503,5 +615,19 @@ ApplicationWindow {
         sequence: "Escape"
         enabled: window.selectedTaskId !== ""
         onActivated: window.selectedTaskId = ""
+    }
+    Shortcut {
+        sequence: "Escape"
+        enabled: navigationDrawer.opened || historyDrawer.opened
+        onActivated: window.closeTopDrawer()
+    }
+    Shortcut {
+        sequence: "Back"
+        enabled: navigationDrawer.position > 0 || historyDrawer.position > 0
+        onActivated: window.closeTopDrawer()
+    }
+    Connections {
+        target: typeof androidGestures !== "undefined" ? androidGestures : null
+        function onBackPressed() { window.closeTopDrawer() }
     }
 }

@@ -12,6 +12,16 @@ Switch {
     hoverEnabled: true
     Accessible.name: text
 
+    // Активация только чистым тапом (см. AppCheckBox).
+    AppTapHandler {
+        enabled: Theme.isTouch && control.enabled
+        gesturePolicy: TapHandler.DragWithinBounds
+        onTapped: {
+            if (slopExceeded) return
+            control.click()
+        }
+    }
+
     indicator: Rectangle {
         x: control.text.length > 0 ? control.leftPadding : (control.width - width) / 2
         y: control.topPadding + (control.availableHeight - height) / 2

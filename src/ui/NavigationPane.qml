@@ -7,6 +7,7 @@ Rectangle {
 
     property string currentPage: "home"
     property string currentSpaceId: ""
+    property bool closeVisible: false
     property var spacesModel: {
         appRepository.revision
         return appRepository.spaces()
@@ -16,6 +17,7 @@ Rectangle {
     signal spaceRequested(string spaceId)
     signal createCategoryRequested()
     signal renameCategoryRequested(string spaceId, string currentName)
+    signal closeRequested()
 
     color: Theme.sidebar
     implicitWidth: 232
@@ -48,6 +50,16 @@ Rectangle {
                 color: Theme.text
                 font.pixelSize: 21
                 font.bold: true
+            }
+            Item { Layout.fillWidth: true }
+            AppButton {
+                objectName: "navigationCloseButton"
+                visible: root.closeVisible
+                text: "×"
+                variant: "ghost"
+                implicitWidth: 36
+                Accessible.name: qsTr("Закрыть меню")
+                onClicked: root.closeRequested()
             }
         }
 

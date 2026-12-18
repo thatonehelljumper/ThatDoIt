@@ -2,13 +2,17 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Network)
 
 # Platform adapters remain independent of storage and transport implementations.
 add_library(thatdoit_platform STATIC
+    AndroidGestures.h
     DeviceName.h
     ImagePicker.h
     SelfSignedCertificate.h
+    SystemBars.h
     SystemTheme.h
+    AndroidGestures.cpp
     DeviceName.cpp
     ImagePicker.cpp
     SelfSignedCertificate.cpp
+    SystemBars.cpp
     SystemTheme.cpp
 )
 add_library(ThatDoIt::Platform ALIAS thatdoit_platform)

@@ -1,5 +1,7 @@
 #include "storage/SqliteRepository.h"
 #include "sync/lan/LanSyncNode.h"
+#include "platform/AndroidGestures.h"
+#include "platform/SystemBars.h"
 #include "ui/RepositoryAdapter.h"
 
 #include <QApplication>
@@ -36,8 +38,20 @@ int main(int argc, char *argv[])
     syncNode.setLocalDeviceName(repositoryAdapter.deviceName());
     repositoryAdapter.startNetwork();
 
+    ThatDoIt::SystemBars systemBars;
+    // Первичная окраска системных полос Android до загрузки QML,
+    // чтобы не было белой вспышки; дальше цвета догоняет Main.qml.
+    systemBars.apply(repositoryAdapter.accentColor(),
+        repositoryAdapter.effectiveDark() ? QStringLiteral("#111318") : QStringLiteral("#f4f5f7"),
+        !repositoryAdapter.effectiveDark(), !repositoryAdapter.effectiveDark());
+
+    ThatDoIt::AndroidGestures androidGestures;
+    app.installEventFilter(&androidGestures);
+
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("appRepository"), &repositoryAdapter);
+    engine.rootContext()->setContextProperty(QStringLiteral("systemBars"), &systemBars);
+    engine.rootContext()->setContextProperty(QStringLiteral("androidGestures"), &androidGestures);
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreated,
         &app, [](QObject *object, const QUrl &url) {
             if (!object && url == QUrl(QStringLiteral("qrc:/qt/qml/ThatDoIt/Main.qml")))

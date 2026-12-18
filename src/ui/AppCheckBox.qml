@@ -14,6 +14,18 @@ CheckBox {
     hoverEnabled: true
     Accessible.name: text
 
+    // Активация только чистым тапом: зажатие с уводом пальца
+    // (свайп/прокрутка) не переключает чекбокс и не оставляет
+    // подсветки по зажатию.
+    AppTapHandler {
+        enabled: Theme.isTouch && control.enabled
+        gesturePolicy: TapHandler.DragWithinBounds
+        onTapped: {
+            if (slopExceeded) return
+            control.click()
+        }
+    }
+
     indicator: Rectangle {
         x: control.text.length > 0 ? control.leftPadding : (control.width - width) / 2
         y: control.topPadding + (control.availableHeight - height) / 2
