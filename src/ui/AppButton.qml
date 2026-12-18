@@ -53,7 +53,7 @@ Button {
     contentItem: Text {
         text: control.text
         color: !control.enabled ? Theme.textFaint
-            : control.variant === "primary" ? Theme.onAccent
+            : control.variant === "primary" ? Theme.accentForeground
             : control.variant === "danger" ? Theme.dangerForeground : Theme.text
         font.family: control.font.family
         font.pixelSize: control.font.pixelSize

@@ -36,17 +36,14 @@ void SystemBars::apply(const QString &statusBarColor, const QString &navigationB
 
     const jint sdk = QJniObject::getStaticField<jint>("android/os/Build$VERSION", "SDK_INT");
 
-    if (sdk < 35) {
-        // До Android 15 (без принудительного edge-to-edge) полосы красятся напрямую.
-        window.callMethod<void>("setStatusBarColor", "(I)V", toArgb(statusBarColor));
-        window.callMethod<void>("setNavigationBarColor", "(I)V", toArgb(navigationBarColor));
-        if (sdk >= 27)
-            window.callMethod<void>("setNavigationBarContrastEnforced", "(Z)V", false);
-    } else {
-        // Android 15+ игнорирует цвета полос и рисует под ними контрастный
-        // скрим: отключаем его. Саму полосу статуса красит QML (Qt рисует
-        // поверх фона окна); фон окна — цвет навигации, виден под нижней
-        // полосой на устройствах без полного edge-to-edge.
+    window.callMethod<void>("setStatusBarColor", "(I)V", toArgb(statusBarColor));
+    window.callMethod<void>("setNavigationBarColor", "(I)V", toArgb(navigationBarColor));
+    if (sdk >= 27)
+        window.callMethod<void>("setNavigationBarContrastEnforced", "(Z)V", false);
+
+    if (sdk >= 35) {
+        // На Android 15+ цвета могут игнорироваться при edge-to-edge: отключаем
+        // системный скрим и задаём фон окна для нижней системной полосы.
         if (sdk >= 29) {
             window.callMethod<void>("setStatusBarContrastEnforced", "(Z)V", false);
             window.callMethod<void>("setNavigationBarContrastEnforced", "(Z)V", false);

@@ -223,7 +223,7 @@ private slots:
         QVERIFY(repository.createEntry(child, &error));
         QVERIFY(repository.setEntryCompleted(parent.id, true, &error));
 
-        const auto history = repository.history(spaceId, QDate::currentDate(), 30);
+        const auto history = repository.history(spaceId, 30);
         bool found = false;
         for (const DaySummary &summary : history) {
             if (summary.date == oldDate) {
@@ -400,7 +400,9 @@ private slots:
             QCOMPARE(summary.value(QStringLiteral("completed")).toInt(), 1);
             QVERIFY(!adapter.entry(taskId).isEmpty());
             QCOMPARE(adapter.entriesForDay(workId, past, true).size(), 3);
-            const QVariantList history = adapter.history(workId, today, 30);
+            const QVariantList history = adapter.history(workId, 30);
+            QCOMPARE(history.size(), 2);
+            QCOMPARE(history.first().toMap().value(QStringLiteral("date")).toString(), future);
             bool foundPast = false;
             for (const QVariant &value : history) {
                 const QVariantMap day = value.toMap();
@@ -661,7 +663,7 @@ private slots:
         MockAppRepository repository;
         RepositoryAdapter adapter(&repository, QStringLiteral("test"));
         QCOMPARE(adapter.themeMode(), QStringLiteral("system"));
-        QCOMPARE(adapter.accentColor(), QStringLiteral("#5856d6"));
+        QCOMPARE(adapter.accentColor(), QStringLiteral("#625a9f"));
         const QVariantList presets = adapter.accentPresets();
         QVERIFY(presets.size() >= 5 && presets.size() <= 8);
         for (const QVariant &value : presets) {
@@ -702,18 +704,18 @@ private slots:
             adapter.setAccentColor(QStringLiteral("#2B6DE8"));
             QCOMPARE(adapter.themeMode(), QStringLiteral("dark"));
             QVERIFY(adapter.effectiveDark());
-            QCOMPARE(adapter.accentColor(), QStringLiteral("#2b6de8"));
+            QCOMPARE(adapter.accentColor(), QStringLiteral("#3e6e9e"));
             QVERIFY(appearanceSpy.count() >= 2);
 
             QSettings settings;
             QCOMPARE(settings.value(QStringLiteral("appearance/theme_mode")).toString(), QStringLiteral("dark"));
-            QCOMPARE(settings.value(QStringLiteral("appearance/accent_color")).toString(), QStringLiteral("#2b6de8"));
+            QCOMPARE(settings.value(QStringLiteral("appearance/accent_color")).toString(), QStringLiteral("#3e6e9e"));
         }
         {
             RepositoryAdapter adapter(&repository, QStringLiteral("test"));
             QCOMPARE(adapter.themeMode(), QStringLiteral("dark"));
             QVERIFY(adapter.effectiveDark());
-            QCOMPARE(adapter.accentColor(), QStringLiteral("#2b6de8"));
+            QCOMPARE(adapter.accentColor(), QStringLiteral("#3e6e9e"));
 
             adapter.setThemeMode(QStringLiteral("light"));
             QVERIFY(!adapter.effectiveDark());
@@ -735,7 +737,7 @@ private slots:
         MockAppRepository repository;
         RepositoryAdapter adapter(&repository, QStringLiteral("test"));
         QCOMPARE(adapter.themeMode(), QStringLiteral("system"));
-        QCOMPARE(adapter.accentColor(), QStringLiteral("#5856d6"));
+        QCOMPARE(adapter.accentColor(), QStringLiteral("#625a9f"));
 
         adapter.setThemeMode(QStringLiteral("dark"));
         adapter.setThemeMode(QStringLiteral("invalid"));
@@ -744,8 +746,8 @@ private slots:
         adapter.setAccentColor(QStringLiteral("#12345"));
         adapter.setAccentColor(QStringLiteral("#12345678"));
         adapter.setAccentColor(QStringLiteral("teal"));
-        QCOMPARE(adapter.accentColor(), QStringLiteral("#0d7f74"));
-        QCOMPARE(settings.value(QStringLiteral("appearance/accent_color")).toString(), QStringLiteral("#0d7f74"));
+        QCOMPARE(adapter.accentColor(), QStringLiteral("#387d75"));
+        QCOMPARE(settings.value(QStringLiteral("appearance/accent_color")).toString(), QStringLiteral("#387d75"));
     }
 
     void automaticSynchronizationFollowsLocalChanges()

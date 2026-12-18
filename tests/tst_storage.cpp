@@ -385,16 +385,19 @@ private slots:
         const DaySummary pastSummary = repository.daySummary(diaryId, past);
         QCOMPARE(pastSummary.total, 2);
         QCOMPARE(pastSummary.completed, 1);
-        const QVector<DaySummary> history = repository.history(diaryId, today, 30);
-        QCOMPARE(history.size(), 1);
-        QCOMPARE(history.front().date, past);
-        QCOMPARE(history.front().total, 2);
-        QCOMPARE(history.front().completed, 1);
-
         Entry todayEntry = makeEntry(diaryId, today, QStringLiteral("Сегодня"));
         Entry futureEntry = makeEntry(diaryId, future, QStringLiteral("Завтра"));
         QVERIFY2(repository.createEntry(todayEntry, &fixture.error), qPrintable(fixture.error));
         QVERIFY2(repository.createEntry(futureEntry, &fixture.error), qPrintable(fixture.error));
+
+        const QVector<DaySummary> history = repository.history(diaryId, 30);
+        QCOMPARE(history.size(), 3);
+        QCOMPARE(history[0].date, future);
+        QCOMPARE(history[1].date, today);
+        QCOMPARE(history[2].date, past);
+        QCOMPARE(history[2].total, 2);
+        QCOMPARE(history[2].completed, 1);
+
         QCOMPARE(repository.daySummary(diaryId, today).total, 1);
         const QVector<Entry> upcoming = repository.upcomingEntries(today, 10);
         QCOMPARE(upcoming.size(), 2);

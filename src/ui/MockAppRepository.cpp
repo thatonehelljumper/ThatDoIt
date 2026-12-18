@@ -126,17 +126,16 @@ DaySummary MockAppRepository::daySummary(const Id &spaceId, const QDate &date) c
     return summary;
 }
 
-QVector<DaySummary> MockAppRepository::history(
-    const Id &spaceId, const QDate &beforeDate, int limit) const
+QVector<DaySummary> MockAppRepository::history(const Id &spaceId, int limit) const
 {
     QVector<DaySummary> result;
-    if (!beforeDate.isValid() || limit <= 0)
+    if (limit <= 0)
         return result;
 
     QMap<QDate, DaySummary> byDate;
     for (const Entry &candidate : m_entries) {
         if (m_deleted.contains(candidate.id) || candidate.spaceId != spaceId
-            || !candidate.isTopLevel() || candidate.date >= beforeDate) {
+            || !candidate.isTopLevel()) {
             continue;
         }
         DaySummary &summary = byDate[candidate.date];

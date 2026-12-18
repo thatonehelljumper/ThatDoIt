@@ -5,6 +5,7 @@ AppField {
     id: control
 
     property bool updatingText: false
+    property int cursorRequest: 0
     readonly property bool timeValid: isValidTime(text)
 
     placeholderText: qsTr("ЧЧ:ММ")
@@ -39,20 +40,28 @@ AppField {
 
     onTextChanged: {
         if (updatingText) return
+        ++cursorRequest
         const normalized = normalizedTime(text)
         if (normalized === text) return
         const oldCursor = cursorPosition
         const digitsBeforeCursor = text.slice(0, oldCursor).replace(/\D/g, "").length
         const singleHighHour = /^\d$/.test(text) && parseInt(text, 10) > 2
+        const nextCursor = singleHighHour ? normalized.length : cursorAfterDigits(normalized, digitsBeforeCursor)
+        const request = cursorRequest
         updatingText = true
         text = normalized
-        cursorPosition = singleHighHour ? text.length : cursorAfterDigits(text, digitsBeforeCursor)
+        cursorPosition = nextCursor
         updatingText = false
+        Qt.callLater(function() {
+            if (control.cursorRequest === request)
+                control.cursorPosition = Math.min(nextCursor, control.text.length)
+        })
     }
 
     Keys.onPressed: function(event) {
         if (event.key === Qt.Key_Backspace && cursorPosition === 3 && selectionStart === selectionEnd
                 && text.charAt(2) === ":") {
+            ++cursorRequest
             updatingText = true
             text = text.slice(0, 1) + text.slice(3)
             cursorPosition = 1

@@ -6,6 +6,7 @@ add_library(thatdoit_platform STATIC
     DatePicker.h
     DeviceName.h
     ImagePicker.h
+    InputFocusFilter.h
     SelfSignedCertificate.h
     SystemBars.h
     SystemTheme.h
@@ -13,6 +14,7 @@ add_library(thatdoit_platform STATIC
     DatePicker.cpp
     DeviceName.cpp
     ImagePicker.cpp
+    InputFocusFilter.cpp
     SelfSignedCertificate.cpp
     SystemBars.cpp
     SystemTheme.cpp
@@ -27,6 +29,7 @@ target_link_libraries(thatdoit_platform PUBLIC
     ThatDoIt::Core
     Qt6::Widgets
     Qt6::Network
+    Qt6::Quick
 )
 
 if(WIN32)

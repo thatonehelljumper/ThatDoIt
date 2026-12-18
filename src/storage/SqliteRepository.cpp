@@ -785,20 +785,18 @@ DaySummary SqliteRepository::daySummary(const Id &spaceId, const QDate &date) co
     return result;
 }
 
-QVector<DaySummary> SqliteRepository::history(
-    const Id &spaceId, const QDate &beforeDate, int limit) const
+QVector<DaySummary> SqliteRepository::history(const Id &spaceId, int limit) const
 {
     QVector<DaySummary> result;
-    if (!isOpen() || !beforeDate.isValid() || limit <= 0)
+    if (!isOpen() || limit <= 0)
         return result;
     QSqlQuery query(m_db);
     query.setForwardOnly(true);
     query.prepare(QStringLiteral(
         "SELECT date, COUNT(*), COALESCE(SUM(CASE WHEN completed_at IS NOT NULL THEN 1 ELSE 0 END), 0) "
-        "FROM entries WHERE space_id = ? AND parent_id IS NULL AND deleted_at IS NULL AND date < ? "
+        "FROM entries WHERE space_id = ? AND parent_id IS NULL AND deleted_at IS NULL "
         "GROUP BY date ORDER BY date DESC LIMIT ?"));
     query.addBindValue(spaceId);
-    query.addBindValue(beforeDate.toString(Qt::ISODate));
     query.addBindValue(limit);
     if (!query.exec())
         return result;

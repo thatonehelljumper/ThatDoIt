@@ -43,7 +43,6 @@ ApplicationWindow {
         target: Theme
         function onAccentColorChanged() { window.applySystemBars() }
         function onDarkChanged() { window.applySystemBars() }
-        function onTouchPointerChanged() { window.applySystemBars() }
     }
 
     Component.onCompleted: {
@@ -74,7 +73,15 @@ ApplicationWindow {
         return Qt.formatDate(new Date(), "yyyy-MM-dd")
     }
 
+    function clearInputFocus() {
+        const focusedItem = window.activeFocusItem
+        if (focusedItem)
+            focusedItem.focus = false
+        Qt.inputMethod.hide()
+    }
+
     function navigate(page) {
+        window.clearInputFocus()
         currentPage = page
         selectedTaskId = ""
         navigationDrawer.close()
@@ -86,7 +93,7 @@ ApplicationWindow {
 
     function openSpace(spaceId) {
         searchView.deactivate()
-        Qt.inputMethod.hide()
+        window.clearInputFocus()
         selectedSpaceId = spaceId
         selectedDate = today()
         selectedTaskId = ""
@@ -96,7 +103,7 @@ ApplicationWindow {
 
     function openDay(spaceId, dateIso) {
         searchView.deactivate()
-        Qt.inputMethod.hide()
+        window.clearInputFocus()
         selectedSpaceId = spaceId
         selectedDate = dateIso
         currentPage = spaceId === appRepository.diarySpaceId() ? "diary" : "category"
@@ -113,7 +120,7 @@ ApplicationWindow {
 
     function openConflict(conflictId) {
         searchView.deactivate()
-        Qt.inputMethod.hide()
+        window.clearInputFocus()
         selectedTaskId = ""
         selectedConflictId = conflictId
         currentPage = "conflict"
@@ -160,17 +167,15 @@ ApplicationWindow {
         }
     }
 
-    // Мобильная шапка и системные полосы Android красятся в акцент темы
-    // (с контрастными иконками); на ПК и до первого касания — обычная.
+    // Мобильная шапка и верхняя системная полоса Android сразу используют
+    // акцент темы; обнаружение первого касания на окраску не влияет.
     readonly property bool accentChrome: window.compact && Qt.platform.os === "android"
-        && Theme.isTouch
 
     function applySystemBars() {
         if (typeof systemBars === "undefined" || !systemBars)
             return
-        // Статус-бар и навигация — в цвета поверхности темы (без акцента),
-        // иконки контрастные. Акцентным остаётся только компактная шапка.
-        systemBars.apply(Theme.surface, Theme.systemBarsFill, Theme.dark, Theme.dark)
+        systemBars.apply(window.accentChrome ? Theme.accent : Theme.surface,
+            Theme.systemBarsFill, window.accentChrome ? false : Theme.dark, Theme.dark)
     }
 
     function updateAndroidGestures() {
@@ -285,7 +290,7 @@ ApplicationWindow {
                         }
                         Text {
                             text: window.pageTitle()
-                            color: window.accentChrome ? Theme.onAccent : Theme.text
+                            color: window.accentChrome ? Theme.accentForeground : Theme.text
                             font.pixelSize: 18
                             font.bold: true
                             elide: Text.ElideRight
@@ -437,9 +442,9 @@ ApplicationWindow {
 
         // Первый сенсорный контакт включает тач-режим интерфейса.
         TapHandler {
-            acceptedDevices: PointerDevice.TouchScreen
             onPressedChanged: {
-                if (pressed && Theme.touchPointer === null && point.device !== null)
+                if (pressed && Theme.touchPointer === null && point.device !== null
+                        && point.device.type === PointerDevice.TouchScreen)
                     Theme.touchPointer = point.device
             }
         }
@@ -456,7 +461,11 @@ ApplicationWindow {
         edge: Qt.LeftEdge
         builtInGestures: false
         interactive: window.compact && Qt.platform.os === "android"
-        onOpenLatchChanged: window.updateAndroidGestures()
+        onOpenLatchChanged: {
+            if (navigationDrawer.openLatch)
+                window.clearInputFocus()
+            window.updateAndroidGestures()
+        }
         onSettlingChanged: window.updateAndroidGestures()
 
         NavigationPane {
@@ -495,7 +504,11 @@ ApplicationWindow {
         drawerWidth: Math.min(window.width * 0.92, Math.round(360 * dpScale))
         interactive: !window.showThirdArea && Qt.platform.os === "android"
             && window.hasHistoryPage
-        onOpenLatchChanged: window.updateAndroidGestures()
+        onOpenLatchChanged: {
+            if (historyDrawer.openLatch)
+                window.clearInputFocus()
+            window.updateAndroidGestures()
+        }
         onSettlingChanged: window.updateAndroidGestures()
 
         HistoryPanel {

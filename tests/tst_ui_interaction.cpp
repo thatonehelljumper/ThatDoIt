@@ -1,6 +1,7 @@
 #include "ui/MockAppRepository.h"
 #include "ui/RepositoryAdapter.h"
 #include "platform/AndroidGestures.h"
+#include "platform/InputFocusFilter.h"
 #include "platform/SystemBars.h"
 
 #include <QGuiApplication>
@@ -38,6 +39,7 @@ class UiInteractionTest final : public QObject
     std::unique_ptr<RepositoryAdapter> m_adapter;
     std::unique_ptr<SystemBars> m_systemBars;
     std::unique_ptr<AndroidGestures> m_androidGestures;
+    std::unique_ptr<InputFocusFilter> m_inputFocusFilter;
     std::unique_ptr<QQmlApplicationEngine> m_engine;
     QQuickWindow *m_window = nullptr;
     QPointingDevice m_touchScreen{
@@ -88,6 +90,8 @@ class UiInteractionTest final : public QObject
             m_repository.get(), QStringLiteral("test"), nullptr, nullptr, false);
         m_systemBars = std::make_unique<SystemBars>();
         m_androidGestures = std::make_unique<AndroidGestures>();
+        m_inputFocusFilter = std::make_unique<InputFocusFilter>();
+        QGuiApplication::instance()->installEventFilter(m_inputFocusFilter.get());
         m_engine = std::make_unique<QQmlApplicationEngine>();
         m_engine->rootContext()->setContextProperty(QStringLiteral("appRepository"), m_adapter.get());
         m_engine->rootContext()->setContextProperty(QStringLiteral("systemBars"), m_systemBars.get());
@@ -194,6 +198,8 @@ ApplicationWindow {
 
     void cleanup()
     {
+        QGuiApplication::instance()->removeEventFilter(m_inputFocusFilter.get());
+        m_inputFocusFilter.reset();
         m_window = nullptr;
         m_engine.reset();
         m_androidGestures.reset();
@@ -893,6 +899,37 @@ ApplicationWindow {
         QTRY_VERIFY(field->property("activeFocus").toBool());
     }
 
+    void outsidePressAndDrawersClearFieldFocus()
+    {
+        loadMain();
+        m_window->setProperty("currentPage", QStringLiteral("planner"));
+        auto *field = m_window->findChild<QQuickItem *>(QStringLiteral("plannerDateField"));
+        auto *navigation = m_window->findChild<QObject *>(QStringLiteral("navigationDrawer"));
+        auto *history = m_window->findChild<QObject *>(QStringLiteral("historyDrawer"));
+        QVERIFY(field && navigation && history);
+        QTRY_VERIFY(field->property("visible").toBool());
+
+        field->setFocus(true, Qt::MouseFocusReason);
+        QTRY_VERIFY(field->property("activeFocus").toBool());
+        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier,
+            QPoint(m_window->width() - 10, m_window->height() - 10));
+        QTRY_VERIFY(!field->property("activeFocus").toBool());
+
+        field->setFocus(true, Qt::MouseFocusReason);
+        QTRY_VERIFY(field->property("activeFocus").toBool());
+        QVERIFY(QMetaObject::invokeMethod(navigation, "open"));
+        QTRY_VERIFY(navigation->property("opened").toBool());
+        QTRY_VERIFY(!field->property("activeFocus").toBool());
+        QVERIFY(QMetaObject::invokeMethod(navigation, "close"));
+        QTRY_VERIFY(!navigation->property("settling").toBool());
+
+        field->setFocus(true, Qt::MouseFocusReason);
+        QTRY_VERIFY(field->property("activeFocus").toBool());
+        QVERIFY(QMetaObject::invokeMethod(history, "open"));
+        QTRY_VERIFY(history->property("opened").toBool());
+        QTRY_VERIFY(!field->property("activeFocus").toBool());
+    }
+
     void backKeyClosesDialogBeforeNavigating()
     {
         loadMain();
@@ -973,6 +1010,18 @@ ApplicationWindow {
         QTest::keyClick(window, Qt::Key_3);
         QTest::keyClick(window, Qt::Key_0);
         QCOMPARE(field->property("text").toString(), QStringLiteral("06:30"));
+        QVERIFY(field->property("timeValid").toBool());
+
+        field->setProperty("text", QString());
+        QTest::keyClick(window, Qt::Key_1);
+        QTest::keyClick(window, Qt::Key_2);
+        QCOMPARE(field->property("text").toString(), QStringLiteral("12:"));
+        QCOMPARE(field->property("cursorPosition").toInt(), 3);
+        QTest::qWait(20);
+        QCOMPARE(field->property("cursorPosition").toInt(), 3);
+        QTest::keyClick(window, Qt::Key_3);
+        QTest::keyClick(window, Qt::Key_0);
+        QCOMPARE(field->property("text").toString(), QStringLiteral("12:30"));
         QVERIFY(field->property("timeValid").toBool());
     }
 

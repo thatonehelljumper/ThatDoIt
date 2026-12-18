@@ -3,7 +3,7 @@ import QtQuick
 
 QtObject {
     property bool dark: false
-    property color accentColor: "#5856d6"
+    property color accentColor: "#625a9f"
 
     // Тачскрин обнаружен: на мобильных платформах выключаем подсветку по
     // зажатию и передаём активацию виджетов через чистый тап (AppTapHandler).
@@ -25,10 +25,9 @@ QtObject {
     readonly property color accent: accentColor
     readonly property color accentHover: dark ? Qt.lighter(accent, 1.2) : Qt.darker(accent, 1.12)
     readonly property color accentSoft: mix(accent, surface, dark ? 0.22 : 0.11)
-    readonly property color accentForeground: (0.299 * accent.r + 0.587 * accent.g + 0.114 * accent.b) > 0.45 ? "#171a21" : "#ffffff"
-    readonly property color onAccent: accentForeground
+    readonly property color accentForeground: "#ffffff"
     readonly property color heroBackground: dark ? mix(accent, Qt.rgba(0, 0, 0, 1), 0.72) : accent
-    readonly property color heroForeground: (0.299 * heroBackground.r + 0.587 * heroBackground.g + 0.114 * heroBackground.b) > 0.45 ? "#171a21" : "#ffffff"
+    readonly property color heroForeground: "#ffffff"
     readonly property color success: dark ? "#4cc38a" : "#1f7550"
     readonly property color successSoft: mix(success, surface, dark ? 0.18 : 0.11)
     readonly property color danger: dark ? "#e56b78" : "#b3313d"

@@ -476,8 +476,7 @@ private slots:
         const DaySummary summary = phone.repository->daySummary(completed.spaceId, completed.date);
         QCOMPARE(summary.total, 1);
         QCOMPARE(summary.completed, 1);
-        const QVector<DaySummary> history = phone.repository->history(
-            completed.spaceId, QDate(2026, 1, 1), 10);
+        const QVector<DaySummary> history = phone.repository->history(completed.spaceId, 10);
         QCOMPARE(history.size(), 1);
         QCOMPARE(history.front().completed, 1);
     }

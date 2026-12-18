@@ -2,6 +2,7 @@
 #include "sync/lan/LanSyncNode.h"
 #include "platform/AndroidGestures.h"
 #include "platform/DatePicker.h"
+#include "platform/InputFocusFilter.h"
 #include "platform/SystemBars.h"
 #include "ui/RepositoryAdapter.h"
 
@@ -48,10 +49,12 @@ int main(int argc, char *argv[])
     // чтобы не было белой вспышки; дальше цвета догоняет Main.qml.
     systemBars.apply(repositoryAdapter.accentColor(),
         repositoryAdapter.effectiveDark() ? QStringLiteral("#111318") : QStringLiteral("#f4f5f7"),
-        !repositoryAdapter.effectiveDark(), !repositoryAdapter.effectiveDark());
+        false, !repositoryAdapter.effectiveDark());
 
     ThatDoIt::AndroidGestures androidGestures;
     app.installEventFilter(&androidGestures);
+    ThatDoIt::InputFocusFilter inputFocusFilter;
+    app.installEventFilter(&inputFocusFilter);
     ThatDoIt::DatePicker datePicker;
 
     QQmlApplicationEngine engine;

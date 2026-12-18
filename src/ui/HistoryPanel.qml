@@ -10,7 +10,7 @@ Rectangle {
     property bool closeVisible: false
     property var historyModel: {
         appRepository.revision
-        return spaceId ? appRepository.history(spaceId, selectedDate, 40) : []
+        return spaceId ? appRepository.history(spaceId, 40) : []
     }
     signal dateRequested(string dateIso)
     signal closeRequested()
@@ -62,7 +62,7 @@ Rectangle {
 
                 Text {
                     visible: root.historyModel.length === 0
-                    text: qsTr("Прошедших дней пока нет.\nСоздайте запись на любой прошедшей дате через Планировщик.")
+                    text: qsTr("Дней с записями пока нет.\nСоздайте запись на любую дату через Планировщик.")
                     color: Theme.textMuted
                     wrapMode: Text.Wrap
                     Layout.fillWidth: true

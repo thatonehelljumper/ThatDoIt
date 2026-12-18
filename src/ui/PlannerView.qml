@@ -30,8 +30,13 @@ Item {
         return !isNaN(parsed.getTime()) && Qt.formatDate(parsed, "yyyy-MM-dd") === value
     }
 
+    function editedDate() {
+        return Qt.platform.os === "android" ? selectedDate : dateField.text
+    }
+
     function chooseDate() {
-        const initialDate = validDate(dateField.text) ? dateField.text : selectedDate
+        Qt.inputMethod.hide()
+        const initialDate = validDate(editedDate()) ? editedDate() : selectedDate
         if (typeof datePicker !== "undefined" && datePicker.pickDate(initialDate))
             return
         dateField.forceActiveFocus()
@@ -40,7 +45,8 @@ Item {
 
     function addEntry() {
         status = ""
-        if (!validDate(dateField.text)) {
+        const dateIso = editedDate()
+        if (!validDate(dateIso)) {
             status = qsTr("Дата указывается в формате ГГГГ-ММ-ДД.")
             return
         }
@@ -53,13 +59,13 @@ Item {
             return
         }
         var id = appRepository.createEntry(spacesModel[spaceCombo.currentIndex].id,
-            dateField.text, kindCombo.currentIndex === 1, titleField.text,
+            dateIso, kindCombo.currentIndex === 1, titleField.text,
             descriptionField.text, timeField.text, completedCheck.checked, "")
         if (!id) {
             status = appRepository.lastError
             return
         }
-        selectedDate = dateField.text
+        selectedDate = dateIso
         status = qsTr("Добавлено первой строкой выбранного дня.")
         titleField.text = ""
         descriptionField.text = ""
@@ -115,6 +121,7 @@ Item {
                             AppField {
                                 id: dateField
                                 objectName: "plannerDateField"
+                                visible: Qt.platform.os !== "android"
                                 text: root.selectedDate
                                 placeholderText: qsTr("ГГГГ-ММ-ДД")
                                 inputMethodHints: Qt.ImhDate
@@ -124,8 +131,11 @@ Item {
                             AppButton {
                                 objectName: "pickDateButton"
                                 visible: Qt.platform.os === "android"
-                                text: qsTr("Выбрать дату")
+                                text: appRepository.formatDateLong(root.selectedDate)
+                                alignLeft: true
+                                implicitHeight: 42
                                 Layout.fillWidth: true
+                                Accessible.name: qsTr("Выбрать дату")
                                 onClicked: root.chooseDate()
                             }
                         }
@@ -202,8 +212,8 @@ Item {
                         }
                         AppButton {
                             text: qsTr("Открыть день")
-                            enabled: spaceCombo.currentIndex >= 0 && root.validDate(dateField.text)
-                            onClicked: root.dayRequested(spacesModel[spaceCombo.currentIndex].id, dateField.text)
+                            enabled: spaceCombo.currentIndex >= 0 && root.validDate(root.editedDate())
+                            onClicked: root.dayRequested(spacesModel[spaceCombo.currentIndex].id, root.editedDate())
                         }
                     }
                 }
@@ -258,6 +268,7 @@ Item {
     Connections {
         target: Qt.platform.os === "android" && typeof datePicker !== "undefined" ? datePicker : null
         function onDateSelected(dateIso) {
+            if (!root.visible) return
             if (!root.validDate(dateIso)) {
                 root.status = qsTr("Выбрана некорректная дата.")
                 return

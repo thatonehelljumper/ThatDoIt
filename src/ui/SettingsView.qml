@@ -145,7 +145,7 @@ Item {
                                 required property int index
                                 readonly property bool isSelected: appRepository.accentColor.toLowerCase() === modelData.color.toLowerCase()
                                 readonly property color swatchColor: modelData.color
-                                readonly property color swatchForeground: (0.299 * swatchColor.r + 0.587 * swatchColor.g + 0.114 * swatchColor.b) > 0.45 ? "#171a21" : "#ffffff"
+                                readonly property color swatchForeground: "#ffffff"
 
                                 width: 40
                                 height: 40

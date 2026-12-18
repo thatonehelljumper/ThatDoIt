@@ -32,7 +32,16 @@ QString normalizeAccentColor(const QString &value)
 {
     static const QRegularExpression pattern(QStringLiteral("^#[0-9a-fA-F]{6}$"));
     const QString cleaned = value.trimmed();
-    return pattern.match(cleaned).hasMatch() ? cleaned.toLower() : QString();
+    if (!pattern.match(cleaned).hasMatch())
+        return {};
+    const QString normalized = cleaned.toLower();
+    if (normalized == QStringLiteral("#5856d6")) return QStringLiteral("#625a9f");
+    if (normalized == QStringLiteral("#2b6de8")) return QStringLiteral("#3e6e9e");
+    if (normalized == QStringLiteral("#0d7f74")) return QStringLiteral("#387d75");
+    if (normalized == QStringLiteral("#257a43")) return QStringLiteral("#4b7a57");
+    if (normalized == QStringLiteral("#b4690e")) return QStringLiteral("#96652f");
+    if (normalized == QStringLiteral("#a93b82")) return QStringLiteral("#98577e");
+    return normalized;
 }
 
 std::optional<QTime> parseEntryTime(const QString &value)
@@ -158,19 +167,19 @@ QVariantList RepositoryAdapter::accentPresets() const
 {
     return {
         QVariantMap{{QStringLiteral("id"), QStringLiteral("indigo")},
-            {QStringLiteral("name"), tr("Индиго")}, {QStringLiteral("color"), QStringLiteral("#5856d6")}},
+            {QStringLiteral("name"), tr("Индиго")}, {QStringLiteral("color"), QStringLiteral("#625a9f")}},
         QVariantMap{{QStringLiteral("id"), QStringLiteral("blue")},
-            {QStringLiteral("name"), tr("Синий")}, {QStringLiteral("color"), QStringLiteral("#2b6de8")}},
+            {QStringLiteral("name"), tr("Синий")}, {QStringLiteral("color"), QStringLiteral("#3e6e9e")}},
         QVariantMap{{QStringLiteral("id"), QStringLiteral("teal")},
-            {QStringLiteral("name"), tr("Бирюзовый")}, {QStringLiteral("color"), QStringLiteral("#0d7f74")}},
+            {QStringLiteral("name"), tr("Бирюзовый")}, {QStringLiteral("color"), QStringLiteral("#387d75")}},
         QVariantMap{{QStringLiteral("id"), QStringLiteral("green")},
-            {QStringLiteral("name"), tr("Зелёный")}, {QStringLiteral("color"), QStringLiteral("#257a43")}},
+            {QStringLiteral("name"), tr("Зелёный")}, {QStringLiteral("color"), QStringLiteral("#4b7a57")}},
         QVariantMap{{QStringLiteral("id"), QStringLiteral("amber")},
-            {QStringLiteral("name"), tr("Янтарный")}, {QStringLiteral("color"), QStringLiteral("#b4690e")}},
+            {QStringLiteral("name"), tr("Янтарный")}, {QStringLiteral("color"), QStringLiteral("#96652f")}},
         QVariantMap{{QStringLiteral("id"), QStringLiteral("red")},
             {QStringLiteral("name"), tr("Красный")}, {QStringLiteral("color"), QStringLiteral("#c42b3a")}},
         QVariantMap{{QStringLiteral("id"), QStringLiteral("magenta")},
-            {QStringLiteral("name"), tr("Пурпурный")}, {QStringLiteral("color"), QStringLiteral("#a93b82")}},
+            {QStringLiteral("name"), tr("Пурпурный")}, {QStringLiteral("color"), QStringLiteral("#98577e")}},
     };
 }
 
@@ -466,11 +475,10 @@ QVariantMap RepositoryAdapter::daySummary(const QString &spaceId, const QString 
     return summaryMap(m_repository->daySummary(spaceId, QDate::fromString(dateIso, Qt::ISODate)));
 }
 
-QVariantList RepositoryAdapter::history(const QString &spaceId, const QString &beforeDateIso, int limit) const
+QVariantList RepositoryAdapter::history(const QString &spaceId, int limit) const
 {
     QVariantList result;
-    const QVector<DaySummary> values = m_repository->history(
-        spaceId, QDate::fromString(beforeDateIso, Qt::ISODate), limit);
+    const QVector<DaySummary> values = m_repository->history(spaceId, limit);
     for (const DaySummary &summary : values)
         result.push_back(summaryMap(summary));
     return result;

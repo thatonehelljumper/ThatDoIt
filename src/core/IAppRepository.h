@@ -27,9 +27,8 @@ public:
         const Id &spaceId, const QDate &date, bool includeCompleted) const = 0;
     [[nodiscard]] virtual std::optional<Entry> entry(const Id &entryId) const = 0;
     [[nodiscard]] virtual DaySummary daySummary(const Id &spaceId, const QDate &date) const = 0;
-    // Days strictly before beforeDate, newest first; children never affect counters.
-    [[nodiscard]] virtual QVector<DaySummary> history(
-        const Id &spaceId, const QDate &beforeDate, int limit) const = 0;
+    // All days with entries, newest first; children never affect counters.
+    [[nodiscard]] virtual QVector<DaySummary> history(const Id &spaceId, int limit) const = 0;
     [[nodiscard]] virtual QVector<Entry> upcomingEntries(const QDate &fromDate, int limit) const = 0;
     [[nodiscard]] virtual QVector<Entry> search(const QString &query) const = 0;
 

@@ -54,8 +54,7 @@ public:
         const Id &spaceId, const QDate &date, bool includeCompleted) const override;
     [[nodiscard]] std::optional<Entry> entry(const Id &entryId) const override;
     [[nodiscard]] DaySummary daySummary(const Id &spaceId, const QDate &date) const override;
-    [[nodiscard]] QVector<DaySummary> history(
-        const Id &spaceId, const QDate &beforeDate, int limit) const override;
+    [[nodiscard]] QVector<DaySummary> history(const Id &spaceId, int limit) const override;
     [[nodiscard]] QVector<Entry> upcomingEntries(const QDate &fromDate, int limit) const override;
     [[nodiscard]] QVector<Entry> search(const QString &query) const override;
 

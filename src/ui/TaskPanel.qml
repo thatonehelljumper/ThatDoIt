@@ -27,6 +27,21 @@ Item {
     signal deleted()
     signal dateMoved(string dateIso)
 
+    function validDate(value) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+        const parsed = new Date(value + "T12:00:00")
+        return !isNaN(parsed.getTime()) && Qt.formatDate(parsed, "yyyy-MM-dd") === value
+    }
+
+    function chooseDate() {
+        Qt.inputMethod.hide()
+        const initialDate = validDate(dateField.text) ? dateField.text : itemData.date
+        if (typeof datePicker !== "undefined" && datePicker.pickDate(initialDate))
+            return
+        dateField.forceActiveFocus()
+        Qt.inputMethod.show()
+    }
+
     function loadEntry() {
         if (!itemData.id) return
         titleField.text = itemData.text
@@ -38,9 +53,7 @@ Item {
 
     function save() {
         status = ""
-        const parsedDate = new Date(dateField.text + "T12:00:00")
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateField.text) || isNaN(parsedDate.getTime())
-                || Qt.formatDate(parsedDate, "yyyy-MM-dd") !== dateField.text) {
+        if (!validDate(dateField.text)) {
             status = qsTr("Дата указывается в формате ГГГГ-ММ-ДД.")
             return
         }
@@ -152,9 +165,21 @@ Item {
             Text { text: qsTr("Дата"); color: Theme.textMuted; font.pixelSize: 12 }
             AppField {
                 id: dateField
+                objectName: "taskDateField"
+                visible: Qt.platform.os !== "android"
                 Layout.fillWidth: true
                 placeholderText: "ГГГГ-ММ-ДД"
                 inputMethodHints: Qt.ImhDate
+            }
+            AppButton {
+                objectName: "taskDatePickerButton"
+                visible: Qt.platform.os === "android"
+                text: root.validDate(dateField.text) ? appRepository.formatDateLong(dateField.text) : dateField.text
+                alignLeft: true
+                implicitHeight: 42
+                Layout.fillWidth: true
+                Accessible.name: qsTr("Выбрать дату задачи")
+                onClicked: root.chooseDate()
             }
             Text {
                 visible: root.itemData.kind === "task"
@@ -238,6 +263,19 @@ Item {
                     }
                 }
             }
+        }
+    }
+
+    Connections {
+        target: Qt.platform.os === "android" && typeof datePicker !== "undefined" ? datePicker : null
+        function onDateSelected(dateIso) {
+            if (!root.visible || !root.entryId) return
+            if (!root.validDate(dateIso)) {
+                root.status = qsTr("Выбрана некорректная дата.")
+                return
+            }
+            dateField.text = dateIso
+            root.status = ""
         }
     }
 

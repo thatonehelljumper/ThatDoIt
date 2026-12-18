@@ -85,7 +85,7 @@ public:
         const QString &spaceId, const QString &dateIso, bool includeCompleted) const;
     Q_INVOKABLE QVariantMap entry(const QString &entryId) const;
     Q_INVOKABLE QVariantMap daySummary(const QString &spaceId, const QString &dateIso) const;
-    Q_INVOKABLE QVariantList history(const QString &spaceId, const QString &beforeDateIso, int limit = 30) const;
+    Q_INVOKABLE QVariantList history(const QString &spaceId, int limit = 30) const;
     Q_INVOKABLE QVariantList upcoming(const QString &fromDateIso, int limit = 6) const;
     Q_INVOKABLE QVariantList search(const QString &query) const;
     Q_INVOKABLE QString spaceName(const QString &spaceId) const;
@@ -187,7 +187,7 @@ private:
     bool m_showCompleted = false;
     QString m_themeMode = QStringLiteral("system");
     bool m_effectiveDark = false;
-    QString m_accentColor = QStringLiteral("#5856d6");
+    QString m_accentColor = QStringLiteral("#625a9f");
     int m_revision = 0;
     Device m_currentDevice;
     QVector<Notification> m_notifications;

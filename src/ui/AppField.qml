@@ -7,7 +7,7 @@ TextField {
     color: Theme.text
     placeholderTextColor: Theme.textFaint
     selectionColor: Theme.accent
-    selectedTextColor: Theme.onAccent
+    selectedTextColor: Theme.accentForeground
     selectByMouse: true
     font.pixelSize: 14
     leftPadding: 12
