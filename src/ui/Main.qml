@@ -442,6 +442,7 @@ ApplicationWindow {
 
         // Первый сенсорный контакт включает тач-режим интерфейса.
         TapHandler {
+            acceptedDevices: PointerDevice.TouchScreen
             onPressedChanged: {
                 if (pressed && Theme.touchPointer === null && point.device !== null
                         && point.device.type === PointerDevice.TouchScreen)

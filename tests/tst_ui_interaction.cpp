@@ -271,6 +271,22 @@ ApplicationWindow {
         QVERIFY(!drawer->property("interactive").toBool());
     }
 
+    void desktopMouseNavigationPassesSwipeOverlay()
+    {
+        loadMain();
+        m_window->setProperty("minimumWidth", 1000);
+        m_window->resize(1000, 650);
+        QTRY_VERIFY(!m_window->property("compact").toBool());
+
+        auto *navigation = m_window->findChild<QQuickItem *>(QStringLiteral("desktopNavigation"));
+        QVERIFY(navigation != nullptr);
+        auto *button = navigation->findChild<QQuickItem *>(QStringLiteral("notificationsMenuButton"));
+        QVERIFY(button != nullptr);
+
+        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, centerOf(button));
+        QTRY_COMPARE(m_window->property("currentPage").toString(), QStringLiteral("notifications"));
+    }
+
     void touchCancelAndKeyboardFocus()
     {
         loadMain();
