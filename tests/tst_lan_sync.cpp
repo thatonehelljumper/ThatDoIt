@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImageReader>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
@@ -171,12 +172,15 @@ private slots:
         reservation.close();
         QVERIFY2(first.start(true, discoveryPort), qPrintable(first.error));
         QVERIFY2(second.start(true, discoveryPort), qPrintable(second.error));
+        first.network->setLocalDeviceName(QStringLiteral("Домашний ПК"));
+        second.network->setLocalDeviceName(QStringLiteral("Телефон у окна"));
         first.network->announceNow();
         second.network->announceNow();
         QTRY_VERIFY_WITH_TIMEOUT(!first.network->discoveredPeers().isEmpty(), 10000);
         QTRY_VERIFY_WITH_TIMEOUT(!second.network->discoveredPeers().isEmpty(), 10000);
         const DiscoveredPeer discovered = first.network->discoveredPeers().front();
         QCOMPARE(discovered.deviceId, second.deviceId);
+        QCOMPARE(discovered.deviceName, QStringLiteral("Телефон у окна"));
         QCOMPARE(discovered.keyFingerprint, second.network->keyFingerprint());
 
         QString code = second.network->beginPairing();
@@ -343,9 +347,15 @@ private slots:
         QVERIFY(first.repository->synchronizationDevices().isEmpty());
 
         QSignalSpy failed(second.network.get(), &LanSyncNode::synchronizationFinished);
+        QSignalSpy revoked(second.network.get(), &LanSyncNode::deviceRevoked);
         QVERIFY2(second.network->synchronizeWith(first.peer(), &second.error), qPrintable(second.error));
         QTRY_VERIFY_WITH_TIMEOUT(!failed.isEmpty(), 15000);
         QVERIFY(!failed.front().at(1).toString().isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(!revoked.isEmpty(), 5000);
+        QCOMPARE(revoked.front().at(0).toString(), first.deviceId);
+        QVERIFY(!second.repository->synchronizationDevice(first.deviceId).has_value());
+        QVERIFY(second.repository->trustedDeviceCertificate(first.deviceId).isEmpty());
+        QVERIFY(!second.network->synchronizeWith(first.peer(), &second.error));
         QVERIFY(!second.repository->entry(afterRevoke.id));
 
         pair(first, second);
@@ -451,6 +461,174 @@ private slots:
         QVERIFY(received.open(QIODevice::ReadOnly));
         QCOMPARE(received.readAll(), bytes);
         QCOMPARE(second.repository->operations(first.deviceId, 1, 10).size(), 2);
+    }
+
+    void transferredImageOpensAfterRepositoryRestart()
+    {
+        Node first(FirstId);
+        Node second(SecondId);
+        QVERIFY(first.open());
+        QVERIFY(second.open());
+        QVERIFY2(first.start(false, 0, 64), qPrintable(first.error));
+        QVERIFY2(second.start(false, 0, 64), qPrintable(second.error));
+        pair(first, second);
+
+        const QByteArray bytes = QByteArray::fromBase64(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+        QVERIFY(writeBytes(first.dataPath(QStringLiteral("readable.png")), bytes));
+        Entry entry = makeEntry(QStringLiteral("Image survives restart"));
+        QVERIFY(first.repository->createEntry(entry));
+        const auto metadata = first.repository->addImageAttachment(
+            entry.id, QUrl::fromLocalFile(first.dataPath(QStringLiteral("readable.png"))), &first.error);
+        QVERIFY2(metadata, qPrintable(first.error));
+
+        synchronize(first, second);
+        QVERIFY(second.repository->hasAttachmentBlob(metadata->sha256));
+        QVERIFY(!first.repository->synchronizationDevice(second.deviceId)->hasPendingChanges);
+        QVERIFY(!second.repository->synchronizationDevice(first.deviceId)->hasPendingChanges);
+
+        second.restart();
+        QVERIFY2(second.repository->isOpen(), qPrintable(second.error));
+        const QString receivedPath = second.repository->attachmentBlobPath(metadata->sha256);
+        QVERIFY(!receivedPath.isEmpty());
+        QImageReader reader(receivedPath);
+        const QImage image = reader.read();
+        QVERIFY2(!image.isNull(), qPrintable(reader.errorString()));
+        QCOMPARE(image.size(), QSize(1, 1));
+        QVERIFY(second.repository->missingBlobHashes().isEmpty());
+
+        synchronize(first, second);
+        QCOMPARE(second.repository->operations(first.deviceId, 1, 10).size(), 2);
+    }
+
+    void manualDiarySnapshotSupportsCancelReplaceAndRepeatedBackups()
+    {
+        Node first(FirstId);
+        Node second(SecondId);
+        QVERIFY(first.open());
+        QVERIFY(second.open());
+        QVERIFY2(first.start(), qPrintable(first.error));
+        QVERIFY2(second.start(), qPrintable(second.error));
+        first.network->setLocalDeviceName(QStringLiteral("Исходный ПК"));
+        second.network->setLocalDeviceName(QStringLiteral("Принимающий телефон"));
+        pair(first, second);
+
+        Entry firstEntry = makeEntry(QStringLiteral("Состояние исходного устройства"));
+        Entry secondEntry = makeEntry(QStringLiteral("Локальная версия до принятия"));
+        QVERIFY(first.repository->createEntry(firstEntry));
+        QVERIFY(second.repository->createEntry(secondEntry));
+        Space local;
+        local.id = createId();
+        local.name = QStringLiteral("Личное");
+        local.kind = Space::Kind::Category;
+        local.syncScope = Space::SyncScope::LocalOnly;
+        local.createdAt = QDateTime::currentDateTimeUtc();
+        QVERIFY(second.repository->createSpace(local));
+        Entry privateEntry = makeEntry(QStringLiteral("Не входит в замену"), local.id);
+        QVERIFY(second.repository->createEntry(privateEntry));
+
+        auto snapshotSession = [&](bool accepted, bool backup) {
+            QSignalSpy offered(second.network.get(), &LanSyncNode::diarySnapshotOffered);
+            QSignalSpy firstFinished(first.network.get(), &LanSyncNode::synchronizationFinished);
+            QSignalSpy secondFinished(second.network.get(), &LanSyncNode::synchronizationFinished);
+            QVERIFY2(second.network->requestDiarySnapshot(first.peer(), &second.error), qPrintable(second.error));
+            QTRY_VERIFY_WITH_TIMEOUT(!offered.isEmpty(), 15000);
+            QCOMPARE(offered.front().at(0).toString(), first.deviceId);
+            QCOMPARE(offered.front().at(1).toString(), QStringLiteral("Исходный ПК"));
+            const QJsonObject snapshot = offered.front().at(2).toJsonObject();
+            QCOMPARE(snapshot.value(QStringLiteral("entries")).toArray().size(), 1);
+            QVERIFY2(second.network->completeDiarySnapshot(first.deviceId, accepted, backup, &second.error),
+                qPrintable(second.error));
+            QTRY_VERIFY_WITH_TIMEOUT(!firstFinished.isEmpty(), 15000);
+            QTRY_VERIFY_WITH_TIMEOUT(!secondFinished.isEmpty(), 15000);
+            QVERIFY2(firstFinished.front().at(1).toString().isEmpty(),
+                qPrintable(firstFinished.front().at(1).toString()));
+            QVERIFY2(secondFinished.front().at(1).toString().isEmpty(),
+                qPrintable(secondFinished.front().at(1).toString()));
+        };
+
+        const Operation::Sequence firstSequence = first.repository->lastSequence(first.deviceId);
+        const Operation::Sequence secondSequence = second.repository->lastSequence(second.deviceId);
+        snapshotSession(false, false);
+        QVERIFY(first.repository->entry(firstEntry.id));
+        QVERIFY(!first.repository->entry(secondEntry.id));
+        QVERIFY(second.repository->entry(secondEntry.id));
+        QVERIFY(!second.repository->entry(firstEntry.id));
+        QCOMPARE(first.repository->lastSequence(first.deviceId), firstSequence);
+        QCOMPARE(second.repository->lastSequence(second.deviceId), secondSequence);
+
+        snapshotSession(true, false);
+        QVERIFY(second.repository->entry(firstEntry.id));
+        QVERIFY(!second.repository->entry(secondEntry.id));
+        QVERIFY(second.repository->entry(privateEntry.id));
+        QCOMPARE(second.repository->spaces().size(), 2);
+
+        Entry parent = makeEntry(QStringLiteral("Задача для бэкапа"));
+        parent.kind = Entry::Kind::Task;
+        QVERIFY(second.repository->createEntry(parent));
+        Entry child = makeEntry(QStringLiteral("Подзадача для бэкапа"));
+        child.kind = Entry::Kind::Task;
+        child.parentId = parent.id;
+        QVERIFY(second.repository->createEntry(child));
+        QVERIFY(second.repository->setEntryCompleted(parent.id, true));
+        snapshotSession(true, true);
+
+        QVector<Space> backups;
+        for (const Space &space : second.repository->spaces()) {
+            if (space.name.startsWith(QStringLiteral("Бэкап")))
+                backups.push_back(space);
+        }
+        QCOMPARE(backups.size(), 1);
+        QCOMPARE(backups.front().name, QStringLiteral("Бэкап"));
+        QVERIFY(backups.front().syncScope == Space::SyncScope::LocalOnly);
+        const QVector<Entry> copied = second.repository->entries(
+            backups.front().id, parent.date, true);
+        QCOMPARE(copied.size(), 3);
+        Id copiedParent;
+        Id copiedChild;
+        for (const Entry &entry : copied) {
+            if (entry.text == parent.text) {
+                copiedParent = entry.id;
+                QVERIFY(entry.isCompleted());
+            }
+            if (entry.text == child.text) {
+                copiedChild = entry.id;
+                QVERIFY(entry.isCompleted());
+            }
+        }
+        QVERIFY(!copiedParent.isEmpty());
+        QVERIFY(!copiedChild.isEmpty());
+        const Entry copiedChildRecord = *second.repository->entry(copiedChild);
+        QCOMPARE(copiedChildRecord.parentId, copiedParent);
+        QVERIFY(copiedParent != parent.id);
+        QVERIFY(copiedChild != child.id);
+
+        Entry later = makeEntry(QStringLiteral("Запись перед вторым бэкапом"));
+        QVERIFY(second.repository->createEntry(later));
+        snapshotSession(true, true);
+        backups.clear();
+        for (const Space &space : second.repository->spaces()) {
+            if (space.name.startsWith(QStringLiteral("Бэкап")))
+                backups.push_back(space);
+        }
+        QCOMPARE(backups.size(), 2);
+        QVERIFY(backups.at(0).name != backups.at(1).name);
+        for (const Space &backup : backups)
+            QVERIFY(backup.syncScope == Space::SyncScope::LocalOnly);
+        QVERIFY(second.repository->entry(firstEntry.id));
+        QVERIFY(!second.repository->entry(later.id));
+        QVERIFY(second.repository->entry(privateEntry.id));
+
+        synchronize(second, first);
+        QVERIFY(first.repository->entry(firstEntry.id));
+        QVERIFY(!first.repository->entry(secondEntry.id));
+        QVERIFY(!first.repository->entry(parent.id));
+        QVERIFY(!first.repository->entry(later.id));
+        QVERIFY(second.repository->entry(firstEntry.id));
+        for (const Space &space : first.repository->spaces())
+            QVERIFY(!space.name.startsWith(QStringLiteral("Бэкап")));
+        QVERIFY(!first.repository->synchronizationDevice(second.deviceId)->hasPendingChanges);
+        QVERIFY(!second.repository->synchronizationDevice(first.deviceId)->hasPendingChanges);
     }
 
     void identityAndTrustSurviveRepositoryAndNetworkRestart()

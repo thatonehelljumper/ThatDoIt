@@ -103,7 +103,7 @@ Item {
                                     }
                                 }
                                 AppButton {
-                                    visible: modelData.kind === "pairing"
+                                    visible: modelData.kind === "pairing" || modelData.kind === "revoked"
                                     text: qsTr("Открыть устройства")
                                     variant: "ghost"
                                     onClicked: root.devicesRequested()

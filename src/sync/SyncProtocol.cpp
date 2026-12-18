@@ -309,6 +309,8 @@ QString mutationField(const Operation &operation)
         return QStringLiteral("name");
     if (operation.type == QStringLiteral("space.set_sync_scope"))
         return QStringLiteral("sync_scope");
+    if (operation.type == QStringLiteral("space.replace"))
+        return QStringLiteral("replace");
     if (operation.type == QStringLiteral("entry.set_text"))
         return QStringLiteral("text");
     if (operation.type == QStringLiteral("entry.set_description"))
@@ -339,7 +341,8 @@ QJsonValue mutationValue(const Operation &operation)
     if (operation.type == QStringLiteral("entry.create")
         || operation.type == QStringLiteral("space.create")
         || operation.type == QStringLiteral("entry.attachment_add")
-        || operation.type == QStringLiteral("entry.attachment_remove")) {
+        || operation.type == QStringLiteral("entry.attachment_remove")
+        || operation.type == QStringLiteral("space.replace")) {
         return operation.payload;
     }
     return operation.payload.value(field);

@@ -8,6 +8,7 @@
 #include "sync/IOperationLog.h"
 
 #include <QByteArray>
+#include <QJsonObject>
 #include <QSet>
 #include <QSqlDatabase>
 #include <QUrl>
@@ -96,6 +97,8 @@ public:
         QString *errorMessage = nullptr);
 
     [[nodiscard]] QList<Id> sharedSpaceIds() const;
+    [[nodiscard]] std::optional<QJsonObject> diarySnapshot() const;
+    bool applyDiarySnapshot(const QJsonObject &snapshot, bool createBackup, QString *errorMessage = nullptr);
     [[nodiscard]] bool hasPendingSharedChanges(const Operation::CausalState &synchronizedSequences) const;
     [[nodiscard]] QVector<Device> synchronizationDevices() const;
     [[nodiscard]] std::optional<Device> synchronizationDevice(const Id &deviceId) const;
@@ -163,6 +166,8 @@ private:
     MergeAction prepareMutation(const Operation &operation, QString *errorMessage);
     bool materializeRemote(const Operation &operation, QString *errorMessage);
     bool materializeOperation(const Operation &operation, QString *errorMessage);
+    bool materializeDiaryReplacement(const Operation &operation, QString *errorMessage);
+    bool createDiaryBackupInTransaction(QString *errorMessage);
     bool materializeResolution(const Operation &operation, QString *errorMessage);
     bool materializeSelection(const Operation &resolution, QSet<Id> &visiting, QString *errorMessage);
     [[nodiscard]] QVector<Operation> entityOperations(const Id &entityId) const;

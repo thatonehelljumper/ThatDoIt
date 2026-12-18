@@ -424,6 +424,36 @@ private slots:
         QCOMPARE(pc.repository->entry(entry.id)->text, QStringLiteral("Phone edit"));
     }
 
+    void readyOperationsCommitWhenAnotherOperationWaitsForDependency()
+    {
+        Node laptop(LaptopId);
+        Node phone(PhoneId);
+        Node pc(PcId);
+        QVERIFY(laptop.open());
+        QVERIFY(phone.open());
+        QVERIFY(pc.open());
+        QString error;
+        const Entry entry = makeEntry(QStringLiteral("Ready dependency"));
+        QVERIFY(laptop.repository->createEntry(entry, &error));
+        QVERIFY2(synchronize(laptop, phone, &error), qPrintable(error));
+        QVERIFY(phone.repository->setEntryText(entry.id, QStringLiteral("Needs laptop history"), &error));
+        const Operation edit = latestLocalOperation(phone);
+        const Operation create = localOperations(laptop).front();
+
+        const ApplyBatchResult partial = pc.engine->applyBatch({edit, create});
+        QVERIFY2(partial.acknowledged, qPrintable(partial.errorMessage));
+        QCOMPARE(partial.accepted, 1);
+        QCOMPARE(partial.missingOperations.value(laptop.deviceId()), QVector<SequenceRange>({{1, 1}}));
+        QVERIFY(pc.repository->entry(entry.id));
+        QCOMPARE(pc.repository->receivedSequences().value(laptop.deviceId()), Operation::Sequence(1));
+        QVERIFY(!pc.repository->operation(edit.opId));
+
+        const ApplyBatchResult completed = pc.engine->applyBatch({edit});
+        QVERIFY2(completed.acknowledged, qPrintable(completed.errorMessage));
+        QCOMPARE(pc.repository->entry(entry.id)->text, QStringLiteral("Needs laptop history"));
+        QCOMPARE(pc.repository->receivedSequences().value(phone.deviceId()), Operation::Sequence(1));
+    }
+
     void completedEntryStaysInHistoryAfterSynchronization()
     {
         Node laptop(LaptopId);

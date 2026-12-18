@@ -42,6 +42,7 @@ class RepositoryAdapter final : public QObject
     Q_PROPERTY(bool networkRunning READ networkRunning NOTIFY syncStateChanged)
     Q_PROPERTY(bool synchronizing READ synchronizing NOTIFY syncStateChanged)
     Q_PROPERTY(int unreadNotifications READ unreadNotifications NOTIFY syncStateChanged)
+    Q_PROPERTY(QVariantMap diarySnapshotOffer READ diarySnapshotOffer NOTIFY diarySnapshotOfferChanged)
 
 public:
     explicit RepositoryAdapter(
@@ -70,6 +71,7 @@ public:
     [[nodiscard]] bool networkRunning() const;
     [[nodiscard]] bool synchronizing() const { return !m_activeSynchronizations.isEmpty(); }
     [[nodiscard]] int unreadNotifications() const;
+    [[nodiscard]] QVariantMap diarySnapshotOffer() const { return m_diarySnapshotOffer; }
 
     void setProfileName(const QString &value);
     void setDeviceName(const QString &value);
@@ -128,6 +130,9 @@ public:
     Q_INVOKABLE bool confirmPairing(const QString &deviceId, bool accepted);
     Q_INVOKABLE bool startNetwork();
     Q_INVOKABLE bool synchronizeDevice(const QString &deviceId);
+    Q_INVOKABLE bool requestDiarySnapshot(const QString &deviceId);
+    Q_INVOKABLE bool acceptDiarySnapshot(bool createBackup);
+    Q_INVOKABLE void cancelDiarySnapshot();
     Q_INVOKABLE bool synchronizeAll();
     Q_INVOKABLE bool renameDevice(const QString &deviceId, const QString &name);
     Q_INVOKABLE bool removeDevice(const QString &deviceId);
@@ -138,6 +143,7 @@ signals:
     void settingsChanged();
     void appearanceChanged();
     void syncStateChanged();
+    void diarySnapshotOfferChanged();
 
 private:
     struct Notification {
@@ -186,8 +192,10 @@ private:
     QSet<QString> m_readConflictIds;
     QSet<QString> m_knownPairingRequests;
     QSet<QString> m_activeSynchronizations;
+    QSet<QString> m_revokedDuringSync;
     QString m_pairingCode;
     QString m_transferDescription;
+    QVariantMap m_diarySnapshotOffer;
     QTimer m_autoSyncTimer;
     QTimer m_activeSyncTimer;
     QDateTime m_lastAutoSyncAttempt;

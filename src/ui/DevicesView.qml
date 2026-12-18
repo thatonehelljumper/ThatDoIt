@@ -248,8 +248,11 @@ Item {
                         spacing: 9
                         AppField {
                             text: modelData.name
+                            readOnly: !modelData.current
                             Layout.fillWidth: true
-                            Accessible.name: qsTr("Название устройства")
+                            Accessible.name: modelData.current
+                                ? qsTr("Название этого устройства")
+                                : qsTr("Название устройства задаётся на нём самом")
                             onEditingFinished: {
                                 if (text !== modelData.name)
                                     appRepository.renameDevice(modelData.id, text)
@@ -308,6 +311,14 @@ Item {
                                     removeDialog.open()
                                 }
                             }
+                        }
+                        AppButton {
+                            visible: !modelData.current
+                            text: qsTr("Принять изменения…")
+                            variant: "ghost"
+                            enabled: modelData.available && !modelData.active
+                            Layout.fillWidth: true
+                            onClicked: appRepository.requestDiarySnapshot(modelData.id)
                         }
                     }
                 }
@@ -387,6 +398,74 @@ Item {
                     text: qsTr("Отозвать и удалить")
                     variant: "danger"
                     onClicked: removeDialog.accept()
+                }
+            }
+        }
+    }
+
+    Connections {
+        target: appRepository
+        function onDiarySnapshotOfferChanged() {
+            if (Object.keys(appRepository.diarySnapshotOffer).length > 0)
+                snapshotDialog.open()
+            else
+                snapshotDialog.close()
+        }
+    }
+
+    AppDialog {
+        id: snapshotDialog
+        objectName: "diarySnapshotDialog"
+        title: qsTr("Принять изменения устройства «%1»?")
+            .arg(appRepository.diarySnapshotOffer.deviceName || "")
+        onClosed: {
+            if (Object.keys(appRepository.diarySnapshotOffer).length > 0)
+                appRepository.cancelDiarySnapshot()
+        }
+        contentItem: ColumnLayout {
+            spacing: 12
+            Text {
+                text: qsTr("Локальные записи общего ежедневника будут заменены состоянием другого устройства. Получено записей: %1. Личные категории не изменятся.")
+                    .arg(appRepository.diarySnapshotOffer.entryCount || 0)
+                color: Theme.text
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+            Text {
+                text: qsTr("«Да с бэкапом» сначала скопирует текущие записи с подпунктами, датами и отметками выполнения в локальную категорию «Бэкап». Существующие бэкапы сохраняются.")
+                color: Theme.textMuted
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                AppButton {
+                    text: qsTr("Нет")
+                    variant: "ghost"
+                    Layout.fillWidth: true
+                    onClicked: {
+                        appRepository.cancelDiarySnapshot()
+                        snapshotDialog.close()
+                    }
+                }
+                AppButton {
+                    text: qsTr("Да")
+                    variant: "primary"
+                    Layout.fillWidth: true
+                    onClicked: {
+                        if (appRepository.acceptDiarySnapshot(false))
+                            snapshotDialog.close()
+                    }
+                }
+                AppButton {
+                    text: qsTr("Да с бэкапом")
+                    variant: "primary"
+                    Layout.fillWidth: true
+                    onClicked: {
+                        if (appRepository.acceptDiarySnapshot(true))
+                            snapshotDialog.close()
+                    }
                 }
             }
         }

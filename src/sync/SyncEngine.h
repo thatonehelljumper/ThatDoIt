@@ -39,8 +39,9 @@ public:
     [[nodiscard]] OperationBatch operationsBatchFor(
         const SyncStateMessage &peerState, int maximumOperations = 100) const;
 
-    // A batch with gaps or missing causal dependencies is deferred as a whole.
-    // acknowledgement is present only after applyRemote has committed successfully.
+    // Causally ready operations and exclusions commit even if another operation
+    // must wait. acknowledgement follows the successful commit and reports the
+    // new continuous state; missingOperations describes only the deferred part.
     [[nodiscard]] ApplyBatchResult applyBatch(
         const QVector<Operation> &operations, const OperationRanges &excludedRanges = {});
 

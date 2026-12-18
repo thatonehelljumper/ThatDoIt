@@ -432,8 +432,8 @@ private slots:
         QCOMPARE(first.adapter->devices().size(), 2);
         QCOMPARE(second.adapter->devices().size(), 2);
         QVERIFY(first.adapter->devices().first().toMap().value(QStringLiteral("current")).toBool());
-        QVERIFY(first.adapter->renameDevice(second.id(), QStringLiteral("Телефон")));
-        QCOMPARE(first.repository->synchronizationDevice(second.id())->name, QStringLiteral("Телефон"));
+        QVERIFY(!first.adapter->renameDevice(second.id(), QStringLiteral("Чужое имя")));
+        QVERIFY(first.adapter->lastError().contains(QStringLiteral("само")));
         QVERIFY(first.adapter->renameDevice(first.id(), QStringLiteral("Основной ПК")));
         QCOMPARE(first.network->localDeviceName(), QStringLiteral("Основной ПК"));
 
@@ -449,7 +449,8 @@ private slots:
         QVERIFY(first.repository->synchronizationDevice(second.id())->hasPendingChanges);
         synchronizeThroughAdapter(first, second);
         QVERIFY(!first.repository->synchronizationDevice(second.id())->hasPendingChanges);
-        QCOMPARE(first.repository->synchronizationDevice(second.id())->name, QStringLiteral("Телефон"));
+        QTRY_VERIFY_WITH_TIMEOUT(second.repository->synchronizationDevice(first.id())->name
+            == QStringLiteral("Основной ПК"), 5000);
 
         // Даты в списках интерфейса форматируются на русском независимо
         // от системной локали ОС.
@@ -536,13 +537,18 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!secondFinished.isEmpty(), 15000);
         QVERIFY(!secondFinished.front().at(1).toString().isEmpty());
         QVERIFY(!second.repository->entry(afterRevokeId));
-        bool errorNotification = false;
+        QVERIFY(!second.repository->synchronizationDevice(first.id()).has_value());
+        QVERIFY(!second.adapter->synchronizeDevice(first.id()));
+        bool revokedNotification = false;
         const QVariantList errors = second.adapter->notifications();
         for (const QVariant &value : errors) {
-            if (value.toMap().value(QStringLiteral("kind")).toString() == QStringLiteral("error"))
-                errorNotification = true;
+            const QVariantMap notification = value.toMap();
+            if (notification.value(QStringLiteral("kind")).toString() == QStringLiteral("revoked")) {
+                revokedNotification = true;
+                QVERIFY(notification.value(QStringLiteral("text")).toString().contains(QStringLiteral("записи сохранены")));
+            }
         }
-        QVERIFY(errorNotification);
+        QVERIFY(revokedNotification);
 
         pairThroughAdapters(first, second);
         QCOMPARE(first.adapter->devices().size(), 2);
@@ -556,6 +562,57 @@ private slots:
         QCOMPARE(first.repository->lastSequence(first.id()), journalSizeBeforeRemoval);
         QCOMPARE(first.repository->operations(second.id(), 1, 1).size(), 1);
         QLocale::setDefault(previousDefault);
+    }
+
+    void diarySnapshotDialogActionsUseRealStorage()
+    {
+        NetworkNode first;
+        NetworkNode second;
+        QVERIFY(first.open());
+        QVERIFY(second.open());
+        QUdpSocket reservation;
+        QVERIFY(reservation.bind(QHostAddress::LocalHost, 0));
+        const quint16 discoveryPort = reservation.localPort();
+        reservation.close();
+        QVERIFY2(first.start(discoveryPort), qPrintable(first.error));
+        QVERIFY2(second.start(discoveryPort), qPrintable(second.error));
+        first.createAdapter();
+        second.createAdapter();
+        pairThroughAdapters(first, second);
+
+        const QString date = QDate::currentDate().toString(Qt::ISODate);
+        const QString remoteId = first.adapter->createEntry(
+            first.adapter->diarySpaceId(), date, false, QStringLiteral("Принимаемая запись"));
+        const QString localId = second.adapter->createEntry(
+            second.adapter->diarySpaceId(), date, false, QStringLiteral("Запись для отмены"));
+        QVERIFY(!remoteId.isEmpty());
+        QVERIFY(!localId.isEmpty());
+
+        QVERIFY2(second.adapter->requestDiarySnapshot(first.id()), qPrintable(second.adapter->lastError()));
+        QTRY_VERIFY_WITH_TIMEOUT(!second.adapter->diarySnapshotOffer().isEmpty(), 15000);
+        QCOMPARE(second.adapter->diarySnapshotOffer().value(QStringLiteral("deviceId")).toString(), first.id());
+        QCOMPARE(second.adapter->diarySnapshotOffer().value(QStringLiteral("deviceName")).toString(),
+            first.adapter->deviceName());
+        second.adapter->cancelDiarySnapshot();
+        QTRY_VERIFY_WITH_TIMEOUT(second.adapter->diarySnapshotOffer().isEmpty(), 15000);
+        QVERIFY(second.repository->entry(localId));
+        QVERIFY(!second.repository->entry(remoteId));
+
+        QVERIFY2(second.adapter->requestDiarySnapshot(first.id()), qPrintable(second.adapter->lastError()));
+        QTRY_VERIFY_WITH_TIMEOUT(!second.adapter->diarySnapshotOffer().isEmpty(), 15000);
+        QVERIFY2(second.adapter->acceptDiarySnapshot(true), qPrintable(second.adapter->lastError()));
+        QTRY_VERIFY_WITH_TIMEOUT(second.adapter->diarySnapshotOffer().isEmpty(), 15000);
+        QVERIFY(second.repository->entry(remoteId));
+        QVERIFY(!second.repository->entry(localId));
+        bool backupFound = false;
+        for (const Space &space : second.repository->spaces()) {
+            if (space.name == QStringLiteral("Бэкап")) {
+                backupFound = true;
+                QVERIFY(space.syncScope == Space::SyncScope::LocalOnly);
+                QCOMPARE(second.repository->entries(space.id, QDate::currentDate(), true).size(), 1);
+            }
+        }
+        QVERIFY(backupFound);
     }
 
     void defaultDeviceNameUsesSystemHostAndPreservesUserName()

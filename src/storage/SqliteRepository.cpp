@@ -6,6 +6,7 @@
 #include "sync/SyncProtocol.h"
 
 #include <QDir>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -1038,7 +1039,8 @@ std::optional<Entry> entryFromPayload(const Operation &operation, QString *error
     }
     const QJsonValue positionValue = payload.value(QStringLiteral("position"));
     if (!positionValue.isDouble() || positionValue.toDouble() < 0
-        || positionValue.toDouble() > static_cast<double>(std::numeric_limits<qint64>::max())) {
+        || positionValue.toDouble() > static_cast<double>(std::numeric_limits<qint64>::max())
+        || positionValue.toDouble() != std::floor(positionValue.toDouble())) {
         reject(errorMessage, QStringLiteral("entry.create payload has an invalid position."));
         return std::nullopt;
     }
@@ -1066,6 +1068,76 @@ std::optional<Entry> entryFromPayload(const Operation &operation, QString *error
     if (!validate(entry, errorMessage))
         return std::nullopt;
     return entry;
+}
+
+std::optional<QVector<Entry>> diaryEntriesFromSnapshot(const QJsonObject &snapshot, QString *errorMessage)
+{
+    if (snapshot.value(QStringLiteral("space_id")).toString() != SqliteRepository::builtInDiaryId()
+        || !snapshot.value(QStringLiteral("entries")).isArray()
+        || !snapshot.value(QStringLiteral("source_state")).isObject()) {
+        reject(errorMessage, QStringLiteral("The diary snapshot has an invalid structure."));
+        return std::nullopt;
+    }
+    const QJsonObject sourceState = snapshot.value(QStringLiteral("source_state")).toObject();
+    for (auto it = sourceState.constBegin(); it != sourceState.constEnd(); ++it) {
+        bool ok = false;
+        const quint64 sequence = it.value().toString().toULongLong(&ok);
+        if (!isValidId(it.key()) || !ok || sequence == 0) {
+            reject(errorMessage, QStringLiteral("The diary snapshot contains an invalid source state."));
+            return std::nullopt;
+        }
+    }
+
+    QVector<Entry> result;
+    QSet<Id> identifiers;
+    const QJsonArray values = snapshot.value(QStringLiteral("entries")).toArray();
+    for (const QJsonValue &value : values) {
+        if (!value.isObject()) {
+            reject(errorMessage, QStringLiteral("The diary snapshot contains an invalid entry."));
+            return std::nullopt;
+        }
+        const QJsonObject object = value.toObject();
+        Operation wrapper;
+        wrapper.type = QStringLiteral("entry.create");
+        wrapper.spaceId = SqliteRepository::builtInDiaryId();
+        wrapper.entityId = object.value(QStringLiteral("id")).toString();
+        wrapper.payload = object;
+        const auto entry = entryFromPayload(wrapper, errorMessage);
+        if (!entry || identifiers.contains(entry->id)) {
+            if (entry)
+                reject(errorMessage, QStringLiteral("The diary snapshot contains duplicate entry identifiers."));
+            return std::nullopt;
+        }
+        identifiers.insert(entry->id);
+        result.push_back(*entry);
+    }
+    for (const Entry &entry : result) {
+        if (entry.parentId.isNull())
+            continue;
+        const auto parent = std::find_if(result.cbegin(), result.cend(), [&entry](const Entry &candidate) {
+            return candidate.id == entry.parentId;
+        });
+        if (parent == result.cend() || !parent->isTopLevel() || parent->kind != entry.kind
+            || parent->date != entry.date) {
+            reject(errorMessage, QStringLiteral("The diary snapshot violates the parent entry contract."));
+            return std::nullopt;
+        }
+    }
+    return result;
+}
+
+QVector<Entry> parentsBeforeChildren(const QVector<Entry> &entries)
+{
+    QVector<Entry> result;
+    for (const Entry &entry : entries) {
+        if (entry.isTopLevel())
+            result.push_back(entry);
+    }
+    for (const Entry &entry : entries) {
+        if (!entry.isTopLevel())
+            result.push_back(entry);
+    }
+    return result;
 }
 
 } // namespace
@@ -1686,6 +1758,137 @@ QList<Id> SqliteRepository::sharedSpaceIds() const
     return result;
 }
 
+std::optional<QJsonObject> SqliteRepository::diarySnapshot() const
+{
+    QJsonObject snapshot{
+        {QStringLiteral("space_id"), builtInDiaryId()},
+        {QStringLiteral("source_state"), causalStateToJson(receivedSequences())},
+        {QStringLiteral("entries"), QJsonArray{}},
+    };
+    if (!isOpen())
+        return std::nullopt;
+
+    QVector<Entry> current;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    query.prepare(QStringLiteral(
+        "SELECT %1 FROM entries WHERE space_id = ? AND deleted_at IS NULL "
+        "ORDER BY date, position, created_at, id").arg(EntryColumns));
+    query.addBindValue(builtInDiaryId());
+    if (!query.exec())
+        return std::nullopt;
+    while (query.next())
+        current.push_back(readEntry(query));
+
+    QJsonArray entries;
+    for (const Entry &entry : current) {
+        QJsonObject object = entryPayload(entry);
+        object.insert(QStringLiteral("id"), entry.id);
+        QJsonArray attachmentValues;
+        for (const AttachmentMetadata &metadata : attachments(entry.id))
+            attachmentValues.append(attachmentPayload(metadata));
+        object.insert(QStringLiteral("attachments"), attachmentValues);
+        entries.append(object);
+    }
+    snapshot.insert(QStringLiteral("entries"), entries);
+    return snapshot;
+}
+
+bool SqliteRepository::createDiaryBackupInTransaction(QString *errorMessage)
+{
+    const auto snapshot = diarySnapshot();
+    if (!snapshot)
+        return reject(errorMessage, QStringLiteral("Cannot read the current diary for backup."));
+    const auto current = diaryEntriesFromSnapshot(*snapshot, errorMessage);
+    if (!current)
+        return false;
+
+    const QDateTime now = utcNow();
+    QString name = QStringLiteral("Бэкап");
+    const QVector<Space> existingSpaces = spaces();
+    auto nameUsed = [&existingSpaces](const QString &candidate) {
+        return std::any_of(existingSpaces.cbegin(), existingSpaces.cend(), [&candidate](const Space &space) {
+            return space.name == candidate;
+        });
+    };
+    if (nameUsed(name)) {
+        const QString base = QStringLiteral("Бэкап %1")
+            .arg(QDateTime::currentDateTime().toString(QStringLiteral("dd.MM HH:mm")));
+        name = base;
+        int suffix = 2;
+        while (nameUsed(name))
+            name = QStringLiteral("%1 (%2)").arg(base).arg(suffix++);
+    }
+
+    Space backup;
+    backup.id = createId();
+    backup.name = name;
+    backup.kind = Space::Kind::Category;
+    backup.syncScope = Space::SyncScope::LocalOnly;
+    backup.createdAt = now;
+    if (!insertSpaceRecord(backup, errorMessage)
+        || !appendLocalInTransaction(makeLocalOperation(backup.id, backup.id, QStringLiteral("space.create"),
+            QJsonObject{
+                {QStringLiteral("name"), backup.name},
+                {QStringLiteral("kind"), QStringLiteral("category")},
+                {QStringLiteral("sync_scope"), QStringLiteral("local_only")},
+                {QStringLiteral("created_at"), dateTimeToDb(backup.createdAt)},
+            }, now), errorMessage)) {
+        return false;
+    }
+
+    QHash<Id, Id> copiedIds;
+    const QVector<Entry> ordered = parentsBeforeChildren(*current);
+    for (const Entry &source : ordered) {
+        Entry copy = source;
+        copy.id = createId();
+        copy.spaceId = backup.id;
+        if (!source.parentId.isNull()) {
+            copy.parentId = copiedIds.value(source.parentId);
+            if (copy.parentId.isEmpty())
+                return reject(errorMessage, QStringLiteral("Cannot copy a backup entry without its parent."));
+        }
+        copiedIds.insert(source.id, copy.id);
+        if (!insertEntryRecord(copy, errorMessage)
+            || !appendLocalInTransaction(makeLocalOperation(backup.id, copy.id,
+                QStringLiteral("entry.create"), entryPayload(copy), now), errorMessage)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool SqliteRepository::applyDiarySnapshot(
+    const QJsonObject &snapshot, bool createBackup, QString *errorMessage)
+{
+    if (!isOpen())
+        return reject(errorMessage, QStringLiteral("Repository is not open."));
+    if (!diaryEntriesFromSnapshot(snapshot, errorMessage))
+        return false;
+
+    Transaction transaction(m_db);
+    if (!transaction.start(errorMessage))
+        return false;
+    m_conflictsChanged = false;
+    if (createBackup && !createDiaryBackupInTransaction(errorMessage))
+        return false;
+
+    const QDateTime now = utcNow();
+    const Operation replacement = makeLocalOperation(builtInDiaryId(), builtInDiaryId(),
+        QStringLiteral("space.replace"), snapshot, now);
+    if (!appendLocalInTransaction(replacement, errorMessage)
+        || !materializeRemote(replacement, errorMessage)
+        || !transaction.commit(errorMessage)) {
+        return false;
+    }
+    if (createBackup)
+        emit spacesChanged();
+    emit entriesChanged(builtInDiaryId(), QDate());
+    if (m_conflictsChanged)
+        emit conflictsChanged();
+    return accept(errorMessage);
+}
+
 bool SqliteRepository::hasPendingSharedChanges(const Operation::CausalState &synchronizedSequences) const
 {
     if (!isOpen())
@@ -1792,6 +1995,8 @@ bool SqliteRepository::renameSynchronizationDevice(
     const QString cleaned = name.trimmed();
     if (cleaned.isEmpty())
         return reject(errorMessage, QStringLiteral("Device name must not be empty."));
+    if (deviceId != m_deviceId)
+        return reject(errorMessage, QStringLiteral("A device name can only be changed on that device."));
     QSqlQuery query(m_db);
     query.prepare(QStringLiteral("UPDATE sync_devices SET name = ? WHERE device_id = ?"));
     query.addBindValue(cleaned.left(120));
@@ -1815,8 +2020,9 @@ bool SqliteRepository::updateSynchronizationDevicePresence(const Device &device,
         : QStringLiteral("unknown");
     QSqlQuery query(m_db);
     query.prepare(QStringLiteral(
-        "UPDATE sync_devices SET platform = ?, last_seen_at = ? "
+        "UPDATE sync_devices SET name = ?, platform = ?, last_seen_at = ? "
         "WHERE device_id = ? AND owner_id = ? AND revoked = 0"));
+    query.addBindValue(device.name.trimmed().left(120));
     query.addBindValue(platform);
     query.addBindValue(dateTimeToDb(utcNow()));
     query.addBindValue(device.id);
@@ -2236,6 +2442,20 @@ QVector<Operation> SqliteRepository::entityOperations(const Id &entityId) const
 SqliteRepository::MergeAction SqliteRepository::prepareMutation(
     const Operation &operation, QString *errorMessage)
 {
+    if (operation.spaceId == builtInDiaryId()
+        && (operation.type.startsWith(QStringLiteral("entry."))
+            || operation.type == QStringLiteral("conflict.resolve"))) {
+        const QVector<Operation> diaryHistory = entityOperations(builtInDiaryId());
+        for (const Operation &candidate : diaryHistory) {
+            if (candidate.type != QStringLiteral("space.replace"))
+                continue;
+            const Operation::CausalState snapshotState = causalStateFromJson(
+                candidate.payload.value(QStringLiteral("source_state")).toObject());
+            if (snapshotState.value(operation.deviceId, 0) >= operation.sequence)
+                return MergeAction::Skip;
+        }
+    }
+
     const QString field = CausalMerge::mutationField(operation);
     if (field.isEmpty() || field == QStringLiteral("create"))
         return MergeAction::Apply;
@@ -2341,6 +2561,9 @@ bool SqliteRepository::applyRemoteInternal(
     if (!transaction.start(errorMessage))
         return false;
     m_conflictsChanged = false;
+    QSet<Id> changedSpaces;
+    QSet<Id> changedAttachments;
+    bool spaceListChanged = false;
     for (const Operation &operation : remoteOperations) {
         if (operation.schemaVersion != Operation::CurrentSchemaVersion)
             return reject(errorMessage, QStringLiteral("Unsupported remote operation schema version."));
@@ -2365,6 +2588,20 @@ bool SqliteRepository::applyRemoteInternal(
         }
         if (!appendJournal(operation, errorMessage) || !materializeRemote(operation, errorMessage))
             return false;
+        if (operation.type.startsWith(QStringLiteral("entry."))
+            || operation.type == QStringLiteral("conflict.resolve")
+            || operation.type == QStringLiteral("space.replace")) {
+            changedSpaces.insert(operation.spaceId);
+        }
+        if (operation.type.startsWith(QStringLiteral("entry.attachment_"))
+            || operation.type == QStringLiteral("space.replace")) {
+            changedAttachments.insert(operation.entityId);
+        }
+        if (operation.type == QStringLiteral("space.create")
+            || operation.type == QStringLiteral("space.rename")
+            || operation.type == QStringLiteral("space.set_sync_scope")) {
+            spaceListChanged = true;
+        }
     }
     for (auto device = excludedRanges.cbegin(); device != excludedRanges.cend(); ++device) {
         if (!isValidId(device.key()))
@@ -2387,6 +2624,12 @@ bool SqliteRepository::applyRemoteInternal(
     }
     if (!transaction.commit(errorMessage))
         return false;
+    if (spaceListChanged)
+        emit spacesChanged();
+    for (const Id &spaceId : std::as_const(changedSpaces))
+        emit entriesChanged(spaceId, QDate());
+    for (const Id &entryId : std::as_const(changedAttachments))
+        emit attachmentsChanged(entryId);
     if (m_conflictsChanged)
         emit conflictsChanged();
     return accept(errorMessage);
@@ -2509,8 +2752,82 @@ bool SqliteRepository::materializeRemote(const Operation &operation, QString *er
     return materializeOperation(operation, errorMessage);
 }
 
+bool SqliteRepository::materializeDiaryReplacement(const Operation &operation, QString *errorMessage)
+{
+    if (operation.spaceId != builtInDiaryId() || operation.entityId != builtInDiaryId())
+        return reject(errorMessage, QStringLiteral("Diary replacement must target the built-in diary."));
+    const auto parsed = diaryEntriesFromSnapshot(operation.payload, errorMessage);
+    if (!parsed)
+        return false;
+
+    QHash<Id, QJsonObject> objects;
+    const QJsonArray values = operation.payload.value(QStringLiteral("entries")).toArray();
+    for (const QJsonValue &value : values)
+        objects.insert(value.toObject().value(QStringLiteral("id")).toString(), value.toObject());
+    for (const Entry &entry : *parsed) {
+        const auto existing = entryRecord(entry.id, true);
+        if (existing && existing->spaceId != builtInDiaryId())
+            return reject(errorMessage, QStringLiteral("A diary snapshot entry belongs to another space."));
+    }
+
+    if (!executeSql(m_db, QStringLiteral(
+            "DELETE FROM attachments WHERE entry_id IN (SELECT id FROM entries WHERE space_id = ?)"),
+            {builtInDiaryId()}, errorMessage)
+        || !executeSql(m_db, QStringLiteral("UPDATE entries SET deleted_at = ? WHERE space_id = ?"),
+            {dateTimeToDb(operation.createdAt), builtInDiaryId()}, errorMessage)) {
+        return false;
+    }
+
+    QSqlQuery resolvedConflicts(m_db);
+    resolvedConflicts.prepare(QStringLiteral(
+        "UPDATE sync_conflicts SET resolution_operation_id = ? "
+        "WHERE space_id = ? AND resolution_operation_id IS NULL"));
+    resolvedConflicts.addBindValue(operation.opId);
+    resolvedConflicts.addBindValue(builtInDiaryId());
+    if (!resolvedConflicts.exec())
+        return reject(errorMessage, queryError(resolvedConflicts, QStringLiteral("Cannot resolve replaced diary conflicts.")));
+    if (resolvedConflicts.numRowsAffected() > 0)
+        m_conflictsChanged = true;
+
+    for (const Entry &entry : parentsBeforeChildren(*parsed)) {
+        if (!executeSql(m_db, QStringLiteral(
+                "INSERT INTO entries(id, space_id, parent_id, kind, text, description, date, time, "
+                "position, completed_at, created_at, deleted_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL) "
+                "ON CONFLICT(id) DO UPDATE SET "
+                "space_id = excluded.space_id, parent_id = excluded.parent_id, kind = excluded.kind, "
+                "text = excluded.text, description = excluded.description, date = excluded.date, "
+                "time = excluded.time, position = excluded.position, completed_at = excluded.completed_at, "
+                "created_at = excluded.created_at, deleted_at = NULL"),
+                {entry.id, entry.spaceId, nullableString(entry.parentId), entryKindToDb(entry.kind), entry.text,
+                    nullableString(entry.description), entry.date.toString(Qt::ISODate), nullableTime(entry.time),
+                    entry.position, nullableDateTime(entry.completedAt), dateTimeToDb(entry.createdAt)},
+                errorMessage)) {
+            return false;
+        }
+
+        const QJsonValue attachmentsValue = objects.value(entry.id).value(QStringLiteral("attachments"));
+        if (!attachmentsValue.isArray())
+            return reject(errorMessage, QStringLiteral("A diary snapshot entry misses its attachment list."));
+        Operation attachmentOperation;
+        attachmentOperation.type = QStringLiteral("entry.attachment_add");
+        attachmentOperation.spaceId = entry.spaceId;
+        attachmentOperation.entityId = entry.id;
+        for (const QJsonValue &value : attachmentsValue.toArray()) {
+            if (!value.isObject())
+                return reject(errorMessage, QStringLiteral("A diary snapshot contains an invalid attachment."));
+            attachmentOperation.payload = value.toObject();
+            const auto metadata = attachmentFromPayload(attachmentOperation, errorMessage);
+            if (!metadata || !insertAttachmentRecord(entry.id, *metadata, operation.createdAt, errorMessage))
+                return false;
+        }
+    }
+    return true;
+}
+
 bool SqliteRepository::materializeOperation(const Operation &operation, QString *errorMessage)
 {
+    if (operation.type == QStringLiteral("space.replace"))
+        return materializeDiaryReplacement(operation, errorMessage);
     if (operation.type == QStringLiteral("space.create")) {
         if (operation.entityId != operation.spaceId)
             return reject(errorMessage, QStringLiteral("space.create must target its own space."));

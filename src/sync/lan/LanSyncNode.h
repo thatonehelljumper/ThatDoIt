@@ -6,6 +6,7 @@
 #include <QDateTime>
 #include <QHash>
 #include <QHostAddress>
+#include <QJsonObject>
 #include <QList>
 #include <QObject>
 
@@ -21,6 +22,7 @@ class SqliteRepository;
 struct DiscoveredPeer
 {
     Id deviceId;
+    QString deviceName;
     QHostAddress address;
     quint16 port = 0;
     QString keyFingerprint;
@@ -78,6 +80,9 @@ public:
     bool confirmPairing(const Id &deviceId, bool accepted, QString *errorMessage = nullptr);
 
     bool synchronizeWith(const DiscoveredPeer &peer, QString *errorMessage = nullptr);
+    bool requestDiarySnapshot(const DiscoveredPeer &peer, QString *errorMessage = nullptr);
+    bool completeDiarySnapshot(
+        const Id &deviceId, bool accepted, bool createBackup, QString *errorMessage = nullptr);
     bool renameDevice(const Id &deviceId, const QString &name, QString *errorMessage = nullptr);
     bool removeDevice(const Id &deviceId, QString *errorMessage = nullptr);
     [[nodiscard]] QVector<Device> pairedDevices() const;
@@ -86,9 +91,12 @@ signals:
     void discoveredPeersChanged();
     void pairingRequestsChanged();
     void pairedDevicesChanged();
+    void deviceRevoked(const QString &deviceId, const QString &deviceName);
     void pairingFinished(const QString &deviceId, const QString &errorMessage);
     void synchronizationStarted(const QString &deviceId);
     void synchronizationFinished(const QString &deviceId, const QString &errorMessage);
+    void diarySnapshotOffered(
+        const QString &deviceId, const QString &deviceName, const QJsonObject &snapshot);
     void blobTransferProgress(const QString &sha256, qint64 receivedBytes, qint64 totalBytes);
 
 private:
@@ -99,6 +107,7 @@ private:
     void removeSession(Session *session);
     void readDiscovery();
     void expireDiscovery();
+    bool startSyncSession(const DiscoveredPeer &peer, bool diarySnapshot, QString *errorMessage);
 
     SqliteRepository &m_repository;
     DeviceIdentity m_identity;

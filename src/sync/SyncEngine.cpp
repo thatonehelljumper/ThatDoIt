@@ -198,18 +198,20 @@ ApplyBatchResult SyncEngine::applyBatch(
         known.insert(operation.deviceId, operation.sequence);
     }
 
-    if (!result.missingOperations.isEmpty()) {
-        result.errorMessage = QStringLiteral("The batch is missing causal dependencies; request them and retry.");
-        return result;
-    }
     if ((!accepted.isEmpty() || !excludedRanges.isEmpty())
         && !m_operationLog.applyRemoteBatch(accepted, excludedRanges, &result.errorMessage)) {
+        return result;
+    }
+    if (accepted.isEmpty() && excludedRanges.isEmpty() && !result.missingOperations.isEmpty()) {
+        result.errorMessage = QStringLiteral("The batch is missing causal dependencies; request them and retry.");
         return result;
     }
 
     result.accepted = accepted.size();
     result.acknowledged = true;
     result.acknowledgement.receivedSequences = m_operationLog.receivedSequences();
+    if (!result.missingOperations.isEmpty())
+        result.errorMessage = QStringLiteral("Part of the batch is waiting for causal dependencies.");
     return result;
 }
 
