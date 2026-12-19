@@ -130,6 +130,8 @@ RepositoryAdapter::RepositoryAdapter(
         settings.value(QStringLiteral("appearance/accent_color"), m_accentColor).toString());
     if (!storedAccent.isEmpty())
         m_accentColor = storedAccent;
+    m_windowWidth = std::max(360, settings.value(QStringLiteral("window/width"), m_windowWidth).toInt());
+    m_windowHeight = std::max(400, settings.value(QStringLiteral("window/height"), m_windowHeight).toInt());
     updateEffectiveDark();
     if (auto *application = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
         connect(application->styleHints(), &QStyleHints::colorSchemeChanged, this,
@@ -977,6 +979,18 @@ void RepositoryAdapter::shutdown()
     m_diarySnapshotOffer.clear();
     emit syncStateChanged();
     emit diarySnapshotOfferChanged();
+}
+
+void RepositoryAdapter::saveWindowSize(int width, int height)
+{
+    if (width <= 0 || height <= 0)
+        return;
+    m_windowWidth = width;
+    m_windowHeight = height;
+    QSettings settings;
+    settings.setValue(QStringLiteral("window/width"), m_windowWidth);
+    settings.setValue(QStringLiteral("window/height"), m_windowHeight);
+    settings.sync();
 }
 
 bool RepositoryAdapter::startSynchronization(const Id &deviceId, bool automatic)

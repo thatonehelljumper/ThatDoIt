@@ -8,7 +8,7 @@ ApplicationWindow {
     width: 1280
     height: 800
     minimumWidth: 360
-    minimumHeight: 600
+    minimumHeight: 400
     visible: true
     title: "ThatDoIt"
     color: Theme.window
@@ -57,6 +57,10 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
+        if (Qt.platform.os !== "android") {
+            window.width = Math.max(window.minimumWidth, appRepository.windowWidth)
+            window.height = Math.max(window.minimumHeight, appRepository.windowHeight)
+        }
         window.applySystemBars()
         window.updateAndroidGestures()
     }
@@ -717,6 +721,8 @@ ApplicationWindow {
     }
 
     onClosing: function(close) {
+        if (Qt.platform.os !== "android")
+            appRepository.saveWindowSize(window.width, window.height)
         searchView.deactivate()
         Qt.inputMethod.hide()
         appRepository.shutdown()

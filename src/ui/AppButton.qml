@@ -30,24 +30,16 @@ Button {
     font.pixelSize: 14
     Accessible.name: text
 
+    // На сенсорном экране кнопка ведёт себя как обычный контрол Qt:
+    // нажатие идёт на уровне элемента, поэтому прокрутка под кнопкой
+    // (Flickable) может увести жест у кнопки — иначе эксклюзивный захват
+    // при нажатии блокировал бы прокрутку меню и списков. Активация при
+    // уводе пальца всё равно не происходит: свайп/прокрутка забирают
+    // захват, а кнопка получает отмену. Подсветка по зажатию на таче
+    // отключена (pressedLook ниже), липкого фокуса нет (focusPolicy).
     HoverHandler {
         id: pointerHover
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
-    }
-
-    // На сенсорном экране кнопка активируется только чистым тапом:
-    // зажатие с уводом пальца (свайп меню, прокрутка) отменяет нажатие,
-    // а сама кнопка событий указателя не получает — липкой подсветки
-    // по зажатию (down) не возникает. Клавиатура и программный click()
-    // работают как раньше.
-    AppTapHandler {
-        id: touchTap
-        enabled: Theme.isTouch && control.enabled
-        gesturePolicy: TapHandler.DragWithinBounds
-        onTapped: {
-            if (slopExceeded) return
-            control.click()
-        }
     }
 
     contentItem: Text {

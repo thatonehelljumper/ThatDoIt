@@ -43,6 +43,8 @@ class RepositoryAdapter final : public QObject
     Q_PROPERTY(bool synchronizing READ synchronizing NOTIFY syncStateChanged)
     Q_PROPERTY(int unreadNotifications READ unreadNotifications NOTIFY syncStateChanged)
     Q_PROPERTY(QVariantMap diarySnapshotOffer READ diarySnapshotOffer NOTIFY diarySnapshotOfferChanged)
+    Q_PROPERTY(int windowWidth READ windowWidth CONSTANT)
+    Q_PROPERTY(int windowHeight READ windowHeight CONSTANT)
 
 public:
     explicit RepositoryAdapter(
@@ -72,6 +74,8 @@ public:
     [[nodiscard]] bool synchronizing() const { return !m_activeSynchronizations.isEmpty(); }
     [[nodiscard]] int unreadNotifications() const;
     [[nodiscard]] QVariantMap diarySnapshotOffer() const { return m_diarySnapshotOffer; }
+    [[nodiscard]] int windowWidth() const { return m_windowWidth; }
+    [[nodiscard]] int windowHeight() const { return m_windowHeight; }
 
     void setProfileName(const QString &value);
     void setDeviceName(const QString &value);
@@ -132,6 +136,7 @@ public:
     Q_INVOKABLE bool confirmPairing(const QString &deviceId, bool accepted);
     Q_INVOKABLE bool startNetwork();
     Q_INVOKABLE void shutdown();
+    Q_INVOKABLE void saveWindowSize(int width, int height);
     Q_INVOKABLE bool synchronizeDevice(const QString &deviceId);
     Q_INVOKABLE bool requestDiarySnapshot(const QString &deviceId);
     Q_INVOKABLE bool acceptDiarySnapshot(bool createBackup);
@@ -203,6 +208,8 @@ private:
     QString m_pairingCode;
     QString m_transferDescription;
     QVariantMap m_diarySnapshotOffer;
+    int m_windowWidth = 1280;
+    int m_windowHeight = 800;
     QTimer m_autoSyncTimer;
     QTimer m_activeSyncTimer;
     bool m_applicationActive = true;

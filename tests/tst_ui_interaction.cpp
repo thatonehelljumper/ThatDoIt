@@ -311,7 +311,7 @@ ApplicationWindow {
         QVERIFY(!button->property("activeFocus").toBool());
         QVERIFY(!button->property("pointerHovered").toBool());
 
-        button->setFocus(true, Qt::TabFocusReason);
+        button->forceActiveFocus(Qt::TabFocusReason);
         QTRY_VERIFY(button->property("activeFocus").toBool());
         button->setFocus(false, Qt::TabFocusReason);
         QTRY_VERIFY(!button->property("activeFocus").toBool());
@@ -460,6 +460,57 @@ ApplicationWindow {
         QTest::qWait(250);
         QCOMPARE(drawer->property("position").toReal(), 0.0);
         QVERIFY(!drawer->property("opened").toBool());
+    }
+
+    void touchScrollsOverflowingNavigationMenu()
+    {
+        loadMain();
+        m_window->resize(500, 300);
+        auto *drawer = m_window->findChild<QObject *>(QStringLiteral("navigationDrawer"));
+        auto *navigation = m_window->findChild<QQuickItem *>(QStringLiteral("drawerNavigation"));
+        QVERIFY(drawer && navigation);
+        auto *menuScroll = navigation->findChild<QQuickItem *>(QStringLiteral("menuScroll"));
+        auto *menuColumn = navigation->findChild<QQuickItem *>(QStringLiteral("menuColumn"));
+        QVERIFY(menuScroll != nullptr && menuColumn != nullptr);
+        for (int i = 0; i < 50
+                && menuScroll->property("contentHeight").toReal() <= menuScroll->height() + 1.0; ++i)
+            QTest::qWait(20);
+        QVERIFY2(menuScroll->property("contentHeight").toReal() > menuScroll->height() + 1.0,
+                 qPrintable(QStringLiteral("contentHeight=%1 height=%2 columnHeight=%3 columnImplicit=%4")
+                     .arg(menuScroll->property("contentHeight").toReal())
+                     .arg(menuScroll->height())
+                     .arg(menuColumn->height())
+                     .arg(menuColumn->implicitHeight())));
+
+        discoverTouchScreen(QPoint(250, 29));
+        QVERIFY(QMetaObject::invokeMethod(drawer, "open"));
+        QTRY_VERIFY(drawer->property("opened").toBool());
+        // Как на телефоне: жесты шторки активны, палец тянет меню вверх.
+        enableAndroidSwipe(drawer);
+
+        const int panelWidth = drawer->property("drawerWidth").toReal();
+        // Короткий драг: меню прокручивается, но верхние пункты остаются
+        // на экране для следующего тапа.
+        dragTouchSlow(m_window, QPoint(panelWidth / 2, 250), QPoint(panelWidth / 2, 205));
+        QTRY_VERIFY(menuScroll->property("contentY").toReal() > 5.0);
+        QTRY_VERIFY(!menuScroll->property("moving").toBool()
+                    && !menuScroll->property("flicking").toBool());
+
+        // Чистый тап по пункту меню активирует его ровно один раз.
+        auto *button = navigation->findChild<QQuickItem *>(QStringLiteral("notificationsMenuButton"));
+        QVERIFY(button != nullptr);
+        QSignalSpy clickSpy(button, SIGNAL(clicked()));
+        const QPoint buttonCenter = centerOf(button);
+        QVERIFY(navigation->mapRectToScene(button->mapRectToItem(navigation, button->boundingRect()))
+                    .contains(buttonCenter));
+        auto tap = QTest::touchEvent(m_window, &m_touchScreen, false);
+        tap.press(0, buttonCenter);
+        tap.commit();
+        QTest::qWait(40);
+        tap.release(0, buttonCenter);
+        tap.commit();
+        QTRY_VERIFY2(clickSpy.count() == 1,
+                     qPrintable(QStringLiteral("clicks=%1").arg(clickSpy.count())));
     }
 
     void touchSwipeOverMenuButtonDoesNotNavigate()
@@ -864,8 +915,10 @@ ApplicationWindow {
         dragTouch(window, buttonCenter, buttonCenter);
         QTRY_COMPARE(window->property("buttonClicks").toInt(), 1);
 
-        // Зажатие кнопки со смещением больше мёртвой зоны (возврат в пределы
-        // кнопки перед отпусканием) не активирует её.
+        // Зажатие кнопки со смещением с возвратом в пределы кнопки перед
+        // отпусканием активирует её: жест остался у кнопки (прокрутка его
+        // не уводила), это стандартное поведение платформы. Активации при
+        // уводе в прокрутку всё равно нет — проверка ниже.
         auto swipe = QTest::touchEvent(window, &m_touchScreen, false);
         swipe.press(0, buttonCenter);
         swipe.commit();
@@ -879,7 +932,7 @@ ApplicationWindow {
         swipe.release(0, buttonCenter);
         swipe.commit();
         QTest::qWait(150);
-        QCOMPARE(window->property("buttonClicks").toInt(), 1);
+        QCOMPARE(window->property("buttonClicks").toInt(), 2);
         QVERIFY(!button->property("down").toBool());
 
         // Свайп, начавшийся на кнопке и ушедший в прокрутку списка,
@@ -887,7 +940,7 @@ ApplicationWindow {
         const double beforeListDrag = flickable->property("contentY").toReal();
         dragTouch(window, buttonCenter, QPoint(buttonCenter.x(), buttonCenter.y() - 120));
         QTest::qWait(150);
-        QCOMPARE(window->property("buttonClicks").toInt(), 1);
+        QCOMPARE(window->property("buttonClicks").toInt(), 2);
         QVERIFY(flickable->property("contentY").toReal() > beforeListDrag + 30.0);
 
         // Зажатие поля со смещением не ставит фокус (клавиатуру).
