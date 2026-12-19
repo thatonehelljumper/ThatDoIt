@@ -49,6 +49,7 @@ struct LanSyncConfig
     quint16 discoveryPort = 47474;
     bool discoveryEnabled = true;
     int blobChunkBytes = 48 * 1024;
+    int sessionTimeoutMs = 30000;
 };
 
 class LanSyncNode final : public QObject
@@ -63,6 +64,7 @@ public:
     bool start(const LanSyncConfig &config = {}, QString *errorMessage = nullptr);
     void stop();
     [[nodiscard]] bool isRunning() const;
+    [[nodiscard]] bool hasActiveSession(const Id &deviceId) const;
     [[nodiscard]] quint16 listeningPort() const;
     [[nodiscard]] QString keyFingerprint() const;
     [[nodiscard]] QString localDeviceName() const { return m_localDeviceName; }

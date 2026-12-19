@@ -15,6 +15,7 @@ struct Space
     Q_PROPERTY(Kind kind MEMBER kind)
     Q_PROPERTY(SyncScope syncScope MEMBER syncScope)
     Q_PROPERTY(QDateTime createdAt MEMBER createdAt)
+    Q_PROPERTY(QDateTime deletedAt MEMBER deletedAt)
 
 public:
     enum class Kind {
@@ -34,6 +35,8 @@ public:
     Kind kind = Kind::Category;
     SyncScope syncScope = SyncScope::UserDevices;
     QDateTime createdAt;
+    // Null for an active space. Explicit category deletion writes a tombstone.
+    QDateTime deletedAt;
 };
 
 } // namespace ThatDoIt

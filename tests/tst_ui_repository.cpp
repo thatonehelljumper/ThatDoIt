@@ -78,8 +78,13 @@ void pairThroughAdapters(NetworkNode &trusted, NetworkNode &joining)
         qPrintable(joining.adapter->lastError()));
     QTRY_VERIFY_WITH_TIMEOUT(trusted.network->pendingPairingRequests().size() == 1, 15000);
     QVERIFY2(trusted.adapter->confirmPairing(joining.id(), true), qPrintable(trusted.adapter->lastError()));
+    QTRY_VERIFY_WITH_TIMEOUT(!joining.repository->trustedDeviceCertificate(trusted.id()).isEmpty()
+        || !joining.adapter->diarySnapshotOffer().isEmpty(), 15000);
+    if (!joining.adapter->diarySnapshotOffer().isEmpty()) {
+        QVERIFY2(joining.adapter->acceptDiarySnapshot(false), qPrintable(joining.adapter->lastError()));
+    }
     QTRY_VERIFY_WITH_TIMEOUT(!joining.repository->trustedDeviceCertificate(trusted.id()).isEmpty(), 15000);
-    QVERIFY(!trusted.repository->trustedDeviceCertificate(joining.id()).isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(!trusted.repository->trustedDeviceCertificate(joining.id()).isEmpty(), 15000);
     QCOMPARE(joining.repository->authorId(), trusted.repository->authorId());
 }
 
@@ -777,6 +782,63 @@ private slots:
             second.adapter->diarySpaceId(), date, false, QStringLiteral("Автоматически со второго"));
         QVERIFY(!secondEntryId.isEmpty());
         QTRY_VERIFY_WITH_TIMEOUT(first.repository->entry(secondEntryId).has_value(), 25000);
+        QTRY_VERIFY_WITH_TIMEOUT(!first.adapter->synchronizing() && !second.adapter->synchronizing(), 25000);
+
+        QSignalSpy firstConflict(first.adapter.get(), &RepositoryAdapter::conflictDetected);
+        QSignalSpy secondConflict(second.adapter.get(), &RepositoryAdapter::conflictDetected);
+        QSignalSpy firstResolution(first.adapter.get(), &RepositoryAdapter::conflictResolved);
+        QSignalSpy secondResolution(second.adapter.get(), &RepositoryAdapter::conflictResolved);
+        QVERIFY(first.adapter->setEntryText(firstEntryId, QStringLiteral("Одновременно с первого")));
+        QVERIFY(second.adapter->setEntryText(firstEntryId, QStringLiteral("Одновременно со второго")));
+        QTRY_VERIFY_WITH_TIMEOUT(first.adapter->conflicts().size() == 1
+            && second.adapter->conflicts().size() == 1, 25000);
+        QTRY_VERIFY_WITH_TIMEOUT(!firstConflict.isEmpty() && !secondConflict.isEmpty(), 5000);
+        QCOMPARE(firstConflict.front().at(0).toString(), first.adapter->conflicts().front().toMap()
+            .value(QStringLiteral("id")).toString());
+        QCOMPARE(secondConflict.front().at(0).toString(), second.adapter->conflicts().front().toMap()
+            .value(QStringLiteral("id")).toString());
+
+        QString selectedOperationId;
+        const QVariantList versions = second.adapter->conflicts().front().toMap()
+            .value(QStringLiteral("versions")).toList();
+        for (const QVariant &value : versions) {
+            const QVariantMap version = value.toMap();
+            if (version.value(QStringLiteral("valueText")).toString() == QStringLiteral("Одновременно с первого"))
+                selectedOperationId = version.value(QStringLiteral("operationId")).toString();
+        }
+        QVERIFY(!selectedOperationId.isEmpty());
+        const QString conflictId = second.adapter->conflicts().front().toMap()
+            .value(QStringLiteral("id")).toString();
+        QVERIFY(!second.adapter->conflict(conflictId).value(QStringLiteral("resolved")).toBool());
+        QVERIFY(second.adapter->resolveConflict(conflictId, selectedOperationId));
+        QVERIFY(second.adapter->conflict(conflictId).value(QStringLiteral("resolved")).toBool());
+        QCOMPARE(secondResolution.size(), 1);
+        QCOMPARE(secondResolution.front().at(0).toString(), conflictId);
+        QTRY_VERIFY_WITH_TIMEOUT(first.repository->entry(firstEntryId)->text
+            == QStringLiteral("Одновременно с первого"), 25000);
+        QTRY_VERIFY_WITH_TIMEOUT(first.adapter->conflicts().isEmpty()
+            && second.adapter->conflicts().isEmpty(), 25000);
+        QTRY_VERIFY_WITH_TIMEOUT(firstResolution.size() == 1, 5000);
+        QCOMPARE(firstResolution.front().at(0).toString(), conflictId);
+        QVERIFY(first.adapter->conflict(conflictId).value(QStringLiteral("resolved")).toBool());
+    }
+
+    void categoryDeletionUsesSharedRepositoryContract()
+    {
+        MockAppRepository repository;
+        RepositoryAdapter adapter(&repository, QStringLiteral("test"));
+        const int spaceCount = adapter.spaces().size();
+        const QString categoryId = adapter.createSpace(QStringLiteral("Удаляемая категория"));
+        QVERIFY(!categoryId.isEmpty());
+        const QString entryId = adapter.createEntry(categoryId, QStringLiteral("2027-01-01"), false,
+            QStringLiteral("Запись категории"));
+        QVERIFY(!entryId.isEmpty());
+        QVERIFY(adapter.deleteSpace(categoryId));
+        QCOMPARE(adapter.spaces().size(), spaceCount);
+        QVERIFY(!repository.space(categoryId));
+        QVERIFY(adapter.entry(entryId).isEmpty());
+        QVERIFY(adapter.deleteSpace(categoryId));
+        QVERIFY(!adapter.deleteSpace(adapter.diarySpaceId()));
     }
 
     void invalidInputReportsError()

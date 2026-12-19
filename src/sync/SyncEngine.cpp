@@ -93,8 +93,9 @@ OperationBatch SyncEngine::operationsBatchFor(const SyncStateMessage &peerState,
                 Candidate candidate;
                 if (storedIndex < stored.size() && stored.at(storedIndex).sequence == sequence) {
                     candidate.operation = stored.at(storedIndex++);
-                    candidate.excluded = !m_availableSpaces.isEmpty()
-                        && !m_availableSpaces.contains(candidate.operation.spaceId);
+                    candidate.excluded = m_operationLog.isSequenceExcluded(device.key(), sequence)
+                        || (!m_availableSpaces.isEmpty()
+                            && !m_availableSpaces.contains(candidate.operation.spaceId));
                 } else if (m_operationLog.isSequenceExcluded(device.key(), sequence)) {
                     candidate.operation.deviceId = device.key();
                     candidate.operation.sequence = sequence;
@@ -115,9 +116,10 @@ OperationBatch SyncEngine::operationsBatchFor(const SyncStateMessage &peerState,
     });
 
     Operation::CausalState known = peerState.receivedSequences;
-    while (!remaining.isEmpty() && result.operations.size() < maximumOperations) {
+    int emitted = 0;
+    while (!remaining.isEmpty() && emitted < maximumOperations) {
         bool progressed = false;
-        for (qsizetype index = 0; index < remaining.size() && result.operations.size() < maximumOperations;) {
+        for (qsizetype index = 0; index < remaining.size() && emitted < maximumOperations;) {
             const Candidate &candidate = remaining.at(index);
             const Operation &operation = candidate.operation;
             const bool dependenciesReady = operation.opId.isEmpty()
@@ -135,6 +137,7 @@ OperationBatch SyncEngine::operationsBatchFor(const SyncStateMessage &peerState,
             }
             known.insert(operation.deviceId, operation.sequence);
             remaining.removeAt(index);
+            ++emitted;
             progressed = true;
         }
         if (!progressed)

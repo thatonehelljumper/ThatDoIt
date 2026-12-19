@@ -518,6 +518,45 @@ private slots:
         QVERIFY(target.repository->entry(entry.id));
         QCOMPARE(committed.acknowledgement.receivedSequences.value(source.deviceId()), Operation::Sequence(1));
     }
+    void pairingBaselineSkipsOldConflictResolution()
+    {
+        Node laptop(LaptopId);
+        Node phone(PhoneId);
+        Node joining(PcId);
+        QVERIFY(laptop.open());
+        QVERIFY(phone.open());
+        QVERIFY(joining.open());
+        QString error;
+        Entry task;
+        QVERIFY2(createBaseTask(laptop, phone, &task, &error), qPrintable(error));
+        QVERIFY(laptop.repository->setEntryText(task.id, QStringLiteral("Laptop version"), &error));
+        QVERIFY(phone.repository->setEntryText(task.id, QStringLiteral("Phone version"), &error));
+        const Operation selected = latestLocalOperation(laptop);
+        QVERIFY2(synchronize(laptop, phone, &error), qPrintable(error));
+        QVERIFY2(laptop.repository->resolveConflict(
+            laptop.repository->conflicts(false).front().id, selected.opId, &error), qPrintable(error));
+        QVERIFY2(synchronize(laptop, phone, &error), qPrintable(error));
+
+        Device host;
+        host.id = laptop.deviceId();
+        host.ownerId = AuthorId;
+        host.name = QStringLiteral("Laptop");
+        host.platform = Device::Platform::Windows;
+        const auto snapshot = laptop.repository->sharedSnapshot();
+        QVERIFY(snapshot);
+        QVERIFY2(joining.repository->applyPairingSnapshot(
+            *snapshot, host, QByteArrayLiteral("host-public-key"), false, &error), qPrintable(error));
+        QVERIFY(joining.repository->conflicts(false).isEmpty());
+
+        const QVector<Operation> history = laptop.engine->operationsFor(joining.engine->state());
+        bool containsResolution = false;
+        for (const Operation &operation : history)
+            containsResolution = containsResolution || operation.type == QStringLiteral("conflict.resolve");
+        QVERIFY(containsResolution);
+        QVERIFY2(joining.repository->applyRemote(history, &error), qPrintable(error));
+        QCOMPARE(joining.repository->entry(task.id)->text, QStringLiteral("Laptop version"));
+        QVERIFY(joining.repository->conflicts(false).isEmpty());
+    }
 };
 
 QTEST_GUILESS_MAIN(SyncTest)

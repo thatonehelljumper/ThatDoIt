@@ -309,6 +309,8 @@ QString mutationField(const Operation &operation)
         return QStringLiteral("name");
     if (operation.type == QStringLiteral("space.set_sync_scope"))
         return QStringLiteral("sync_scope");
+    if (operation.type == QStringLiteral("space.delete"))
+        return QStringLiteral("deleted_at");
     if (operation.type == QStringLiteral("space.replace"))
         return QStringLiteral("replace");
     if (operation.type == QStringLiteral("entry.set_text"))

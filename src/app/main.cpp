@@ -7,13 +7,35 @@
 #include "ui/RepositoryAdapter.h"
 
 #include <QApplication>
+#include <QDir>
 #include <QLocale>
 #include <QMessageBox>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
+#include <QSettings>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
+#include <memory>
+
+namespace {
+
+class SmokeStoragePaths final : public ThatDoIt::IStoragePaths
+{
+public:
+    explicit SmokeStoragePaths(QString path)
+        : m_path(std::move(path))
+    {
+    }
+
+    [[nodiscard]] QString dataDirectory() const override { return m_path; }
+
+private:
+    QString m_path;
+};
+
+} // namespace
 
 int main(int argc, char *argv[])
 {
@@ -30,7 +52,22 @@ int main(int argc, char *argv[])
     QCoreApplication::setOrganizationName(QStringLiteral("ThatDoIt"));
     QQuickStyle::setStyle(QStringLiteral("Fusion"));
 
-    ThatDoIt::SqliteRepository repository;
+    const bool smokeTest = app.arguments().contains(QStringLiteral("--smoke-test"));
+    std::unique_ptr<QTemporaryDir> smokeDirectory;
+    std::unique_ptr<ThatDoIt::IStoragePaths> storagePaths;
+    if (smokeTest) {
+        smokeDirectory = std::make_unique<QTemporaryDir>();
+        if (!smokeDirectory->isValid())
+            return 1;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+            QDir(smokeDirectory->path()).filePath(QStringLiteral("settings")));
+        storagePaths = std::make_unique<SmokeStoragePaths>(smokeDirectory->path());
+    } else {
+        storagePaths = std::make_unique<ThatDoIt::StandardStoragePaths>();
+    }
+
+    ThatDoIt::SqliteRepository repository(std::move(storagePaths));
     QString storageError;
     if (!repository.open(&storageError)) {
         QMessageBox::critical(nullptr, QStringLiteral("ThatDoIt"),
@@ -42,7 +79,8 @@ int main(int argc, char *argv[])
     ThatDoIt::RepositoryAdapter repositoryAdapter(
         &repository, QStringLiteral(THATDOIT_VERSION), &syncNode);
     syncNode.setLocalDeviceName(repositoryAdapter.deviceName());
-    repositoryAdapter.startNetwork();
+    if (!smokeTest)
+        repositoryAdapter.startNetwork();
 
     ThatDoIt::SystemBars systemBars;
     // Первичная окраска системных полос Android до загрузки QML,
@@ -75,7 +113,7 @@ int main(int argc, char *argv[])
     if (engine.rootObjects().isEmpty())
         return 1;
 
-    if (app.arguments().contains(QStringLiteral("--smoke-test")))
+    if (smokeTest)
         QTimer::singleShot(750, &app, &QCoreApplication::quit);
 
     return app.exec();

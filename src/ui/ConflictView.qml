@@ -16,6 +16,11 @@ Item {
     signal resolved()
     signal backRequested()
 
+    onConflictDataChanged: {
+        if (!resolving && conflictData.resolved === true)
+            resolved()
+    }
+
     AppFlickable {
         anchors.fill: parent
         contentHeight: content.implicitHeight + 48
@@ -148,7 +153,7 @@ Item {
                     font.bold: true
                 }
                 AppButton {
-                    text: qsTr("Вернуться к уведомлениям")
+                    text: qsTr("Вернуться")
                     onClicked: root.backRequested()
                 }
             }

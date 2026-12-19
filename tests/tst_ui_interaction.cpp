@@ -959,6 +959,65 @@ ApplicationWindow {
         QVERIFY(m_window->isVisible());
     }
 
+    void newConflictOpensVersionChoiceImmediately()
+    {
+        loadMain();
+        const QString conflictId = QStringLiteral("00000000-0000-4000-8000-000000000777");
+        QVERIFY(QMetaObject::invokeMethod(m_adapter.get(), "conflictDetected",
+            Qt::DirectConnection, Q_ARG(QString, conflictId)));
+        QTRY_COMPARE(m_window->property("currentPage").toString(), QStringLiteral("conflict"));
+        QCOMPARE(m_window->property("selectedConflictId").toString(), conflictId);
+        QVERIFY(m_window->isVisible());
+    }
+
+    void localConflictChoiceReturnsToPreviousPage()
+    {
+        loadMain();
+        const QString conflictId = QStringLiteral("00000000-0000-4000-8000-000000000777");
+        m_window->setProperty("currentPage", QStringLiteral("planner"));
+        QVERIFY(QMetaObject::invokeMethod(m_adapter.get(), "conflictDetected",
+            Qt::DirectConnection, Q_ARG(QString, conflictId)));
+        QTRY_COMPARE(m_window->property("currentPage").toString(), QStringLiteral("conflict"));
+
+        auto *conflictView = m_window->findChild<QObject *>(QStringLiteral("conflictView"));
+        QVERIFY(conflictView != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(conflictView, "resolved", Qt::DirectConnection));
+        QTRY_COMPARE(m_window->property("currentPage").toString(), QStringLiteral("planner"));
+    }
+
+    void conflictResolutionClosesOnlyItsOpenVersionChoice()
+    {
+        loadMain();
+        const QString firstId = QStringLiteral("00000000-0000-4000-8000-000000000777");
+        const QString secondId = QStringLiteral("00000000-0000-4000-8000-000000000778");
+        m_window->setProperty("currentPage", QStringLiteral("planner"));
+        QVERIFY(QMetaObject::invokeMethod(m_adapter.get(), "conflictDetected",
+            Qt::DirectConnection, Q_ARG(QString, firstId)));
+        QTRY_COMPARE(m_window->property("currentPage").toString(), QStringLiteral("conflict"));
+
+        QVERIFY(QMetaObject::invokeMethod(m_adapter.get(), "conflictResolved",
+            Qt::DirectConnection, Q_ARG(QString, secondId)));
+        QCOMPARE(m_window->property("currentPage").toString(), QStringLiteral("conflict"));
+        QVERIFY(QMetaObject::invokeMethod(m_adapter.get(), "conflictResolved",
+            Qt::DirectConnection, Q_ARG(QString, firstId)));
+        QTRY_COMPARE(m_window->property("currentPage").toString(), QStringLiteral("planner"));
+
+        QVERIFY(QMetaObject::invokeMethod(m_adapter.get(), "conflictDetected",
+            Qt::DirectConnection, Q_ARG(QString, secondId)));
+        QTRY_COMPARE(m_window->property("currentPage").toString(), QStringLiteral("conflict"));
+        m_window->setProperty("currentPage", QStringLiteral("home"));
+        QVERIFY(QMetaObject::invokeMethod(m_adapter.get(), "conflictResolved",
+            Qt::DirectConnection, Q_ARG(QString, secondId)));
+        QCOMPARE(m_window->property("currentPage").toString(), QStringLiteral("home"));
+
+        QVERIFY(QMetaObject::invokeMethod(m_adapter.get(), "conflictDetected",
+            Qt::DirectConnection, Q_ARG(QString, secondId)));
+        QTRY_COMPARE(m_window->property("currentPage").toString(), QStringLiteral("conflict"));
+        QVERIFY(QMetaObject::invokeMethod(m_adapter.get(), "syncStateChanged",
+            Qt::DirectConnection));
+        QTRY_COMPARE(m_window->property("currentPage").toString(), QStringLiteral("home"));
+    }
+
     void backKeyClosesTaskAndReturnsThroughConflictToHome()
     {
         loadMain();

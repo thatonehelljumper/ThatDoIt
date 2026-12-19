@@ -159,7 +159,7 @@ private slots:
         const Id secondId = second.id;
         const QString expectedHash = firstMetadata->sha256;
         QVERIFY2(fixture.reopen(), qPrintable(fixture.error));
-        QCOMPARE(fixture.repository->schemaVersion(), 5);
+        QCOMPARE(fixture.repository->schemaVersion(), 7);
         QCOMPARE(fixture.repository->attachments(firstId).size(), 1);
         QCOMPARE(fixture.repository->attachments(secondId).size(), 1);
         QCOMPARE(fixture.repository->attachments(firstId).front().displayName, QStringLiteral("my photo.png"));

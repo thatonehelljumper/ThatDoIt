@@ -27,7 +27,7 @@ using OperationRanges = QMap<Id, QVector<SequenceRange>>;
 
 struct SyncStateMessage
 {
-    static constexpr quint32 CurrentProtocolVersion = 1;
+    static constexpr quint32 CurrentProtocolVersion = 2;
 
     quint32 protocolVersion = CurrentProtocolVersion;
     Id deviceId;

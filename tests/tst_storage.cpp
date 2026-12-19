@@ -114,7 +114,7 @@ private slots:
             QString error;
             QVERIFY2(repository.open(&error), qPrintable(error));
             QVERIFY(repository.isOpen());
-            QCOMPARE(repository.schemaVersion(), 5);
+            QCOMPARE(repository.schemaVersion(), 7);
             QVERIFY(isValidId(repository.deviceId()));
             QVERIFY(isValidId(repository.authorId()));
             deviceId = repository.deviceId();
@@ -136,7 +136,7 @@ private slots:
             SqliteRepository repository(std::make_unique<TemporaryPaths>(directory.path()));
             QString error;
             QVERIFY2(repository.open(&error), qPrintable(error));
-            QCOMPARE(repository.schemaVersion(), 5);
+            QCOMPARE(repository.schemaVersion(), 7);
             QCOMPARE(repository.deviceId(), deviceId);
             QCOMPARE(repository.authorId(), authorId);
             const auto restored = repository.entry(entryId);
@@ -697,6 +697,47 @@ private slots:
         QVERIFY(repository.synchronizationDevices().isEmpty());
         QVERIFY(repository.trustedDeviceCertificate(legacyPeer.id).isEmpty());
         QVERIFY2(repository.removeDevice(legacyPeer.id, &fixture.error), qPrintable(fixture.error));
+    }
+
+    void migrationFromVersionFivePreservesDataAndJournal()
+    {
+        Fixture fixture;
+        QVERIFY2(fixture.open(), qPrintable(fixture.error));
+        Space work = makeCategory(QStringLiteral("До миграции"));
+        Entry entry = makeEntry(work.id, QDate(2026, 12, 19), QStringLiteral("Запись до миграции"));
+        QVERIFY(fixture.repository->createSpace(work));
+        QVERIFY(fixture.repository->createEntry(entry));
+        const Id deviceId = fixture.repository->deviceId();
+        const Id authorId = fixture.repository->authorId();
+        const Operation::CausalState received = fixture.repository->receivedSequences();
+        fixture.repository.reset();
+
+        const QString connectionName = QStringLiteral("migration_v5_%1").arg(createId());
+        const QString databasePath = QDir(fixture.directory.path()).filePath(QStringLiteral("thatdoit.sqlite3"));
+        {
+            QSqlDatabase database = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connectionName);
+            database.setDatabaseName(databasePath);
+            QVERIFY(database.open());
+            QSqlQuery query(database);
+            QVERIFY(query.exec(QStringLiteral("DELETE FROM schema_migrations WHERE version > 5")));
+            QVERIFY(query.exec(QStringLiteral("DROP TABLE sync_pairing_baselines")));
+            QVERIFY(query.exec(QStringLiteral("DROP INDEX spaces_active")));
+            QVERIFY(query.exec(QStringLiteral("ALTER TABLE spaces DROP COLUMN deleted_at")));
+            database.close();
+        }
+        QSqlDatabase::removeDatabase(connectionName);
+
+        fixture.repository = std::make_unique<SqliteRepository>(
+            std::make_unique<TemporaryPaths>(fixture.directory.path()));
+        QVERIFY2(fixture.open(), qPrintable(fixture.error));
+        QCOMPARE(fixture.repository->schemaVersion(), 7);
+        QCOMPARE(fixture.repository->deviceId(), deviceId);
+        QCOMPARE(fixture.repository->authorId(), authorId);
+        QVERIFY(fixture.repository->space(work.id));
+        QCOMPARE(fixture.repository->entry(entry.id)->text, entry.text);
+        QCOMPARE(fixture.repository->receivedSequences(), received);
+        QVERIFY(fixture.repository->setEntryText(entry.id, QStringLiteral("После миграции")));
+        QCOMPARE(fixture.repository->entry(entry.id)->text, QStringLiteral("После миграции"));
     }
 
     void localCompletionRollsBackWhenJournalInsertFails()

@@ -76,21 +76,39 @@ RepositoryAdapter::RepositoryAdapter(
     m_sqliteRepository = qobject_cast<SqliteRepository *>(m_repository);
     connect(m_repository, &IAppRepository::spacesChanged, this, [this] {
         bumpRevision();
-        scheduleAutomaticSync();
+        scheduleAutomaticSync(true);
     });
     connect(m_repository, &IAppRepository::entriesChanged, this, [this](const QString &, const QDate &) {
         bumpRevision();
-        scheduleAutomaticSync();
+        scheduleAutomaticSync(true);
     });
     if (m_sqliteRepository) {
         connect(m_sqliteRepository, &SqliteRepository::attachmentsChanged,
             this, [this](const QString &) {
                 bumpRevision();
-                scheduleAutomaticSync();
+                scheduleAutomaticSync(true);
             });
+        for (const Conflict &conflict : m_sqliteRepository->conflicts(false))
+            m_unresolvedConflictIds.insert(conflict.id);
         connect(m_sqliteRepository, &SqliteRepository::conflictsChanged, this, [this] {
             bumpRevision();
+            QString newConflictId;
+            QSet<QString> unresolvedIds;
+            const QVector<Conflict> unresolved = m_sqliteRepository->conflicts(false);
+            for (const Conflict &conflict : unresolved) {
+                unresolvedIds.insert(conflict.id);
+                if (m_unresolvedConflictIds.contains(conflict.id))
+                    continue;
+                if (newConflictId.isEmpty())
+                    newConflictId = conflict.id;
+            }
+            const QSet<QString> resolvedIds = m_unresolvedConflictIds - unresolvedIds;
+            m_unresolvedConflictIds = unresolvedIds;
             emit syncStateChanged();
+            for (const QString &conflictId : resolvedIds)
+                emit conflictResolved(conflictId);
+            if (!newConflictId.isEmpty())
+                emit conflictDetected(newConflictId);
         });
     }
 
@@ -560,6 +578,12 @@ bool RepositoryAdapter::setSpaceSyncScope(const QString &spaceId, bool localOnly
     return apply(m_repository->setSpaceSyncScope(spaceId, scope, &error), error);
 }
 
+bool RepositoryAdapter::deleteSpace(const QString &spaceId)
+{
+    QString error;
+    return apply(m_repository->deleteSpace(spaceId, &error), error);
+}
+
 QString RepositoryAdapter::createEntry(
     const QString &spaceId,
     const QString &dateIso,
@@ -791,6 +815,7 @@ QVariantMap RepositoryAdapter::conflictMap(const Conflict &conflict) const
         {QStringLiteral("field"), conflict.field},
         {QStringLiteral("fieldLabel"), fieldLabel},
         {QStringLiteral("createdAt"), formatDateTimeRu(conflict.createdAt, QStringLiteral("d MMM yyyy, HH:mm"))},
+        {QStringLiteral("resolved"), conflict.isResolved()},
         {QStringLiteral("versions"), versions},
     };
 }
@@ -991,7 +1016,12 @@ bool RepositoryAdapter::requestDiarySnapshot(const QString &deviceId)
         if (peer.deviceId != deviceId)
             continue;
         QString error;
-        return apply(m_syncNode->requestDiarySnapshot(peer, &error), error);
+        if (!m_syncNode->requestDiarySnapshot(peer, &error))
+            return apply(false, error);
+        m_activeSynchronizations.insert(deviceId);
+        m_transferDescription.clear();
+        emit syncStateChanged();
+        return apply(true, {});
     }
     return apply(false, QStringLiteral("Устройство сейчас не в сети. Повторите запрос после его появления."));
 }
@@ -1057,7 +1087,7 @@ void RepositoryAdapter::configureSync(bool automaticSync)
     m_autoSyncTimer.setSingleShot(true);
     connect(&m_autoSyncTimer, &QTimer::timeout, this, &RepositoryAdapter::runAutomaticSync);
     m_activeSyncTimer.setInterval(60000);
-    connect(&m_activeSyncTimer, &QTimer::timeout, this, &RepositoryAdapter::scheduleAutomaticSync);
+    connect(&m_activeSyncTimer, &QTimer::timeout, this, [this] { scheduleAutomaticSync(); });
     if (!m_syncNode)
         return;
 
@@ -1067,20 +1097,25 @@ void RepositoryAdapter::configureSync(bool automaticSync)
     });
     connect(m_syncNode, &LanSyncNode::pairedDevicesChanged, this, [this] {
         refreshSyncState();
-        scheduleAutomaticSync();
     });
     connect(m_syncNode, &LanSyncNode::pairingRequestsChanged,
         this, &RepositoryAdapter::refreshPairingRequests);
     connect(m_syncNode, &LanSyncNode::pairingFinished, this,
         [this](const QString &deviceId, const QString &errorMessage) {
             m_pairingCode = m_syncNode->pairingCode();
-            if (errorMessage.isEmpty()) {
+            if (m_diarySnapshotOffer.value(QStringLiteral("deviceId")).toString() == deviceId) {
+                m_diarySnapshotOffer.clear();
+                emit diarySnapshotOfferChanged();
+            }
+            const bool paired = m_sqliteRepository
+                && m_sqliteRepository->synchronizationDevice(deviceId).has_value();
+            if (errorMessage.isEmpty() && paired) {
+                m_currentDevice.ownerId = m_sqliteRepository->authorId();
                 addNotification(QStringLiteral("pairing"), QStringLiteral("Устройство сопряжено"),
                     QStringLiteral("%1 теперь может обмениваться изменениями в локальной сети.")
                         .arg(deviceDisplayName(deviceId)), deviceId);
-                m_lastAutoSyncAttempt = QDateTime();
                 scheduleAutomaticSync();
-            } else {
+            } else if (!errorMessage.isEmpty()) {
                 addNotification(QStringLiteral("error"), QStringLiteral("Ошибка сопряжения"),
                     QStringLiteral("Проверьте код и повторите попытку.\n%1").arg(errorMessage), deviceId);
             }
@@ -1099,16 +1134,26 @@ void RepositoryAdapter::configureSync(bool automaticSync)
         });
     connect(m_syncNode, &LanSyncNode::diarySnapshotOffered, this,
         [this](const QString &deviceId, const QString &deviceName, const QJsonObject &snapshot) {
+            const bool pairing = snapshot.value(QStringLiteral("spaces")).isArray();
+            int entryCount = 0;
+            const QJsonArray spaces = snapshot.value(QStringLiteral("spaces")).toArray();
+            for (const QJsonValue &space : spaces)
+                entryCount += space.toObject().value(QStringLiteral("entries")).toArray().size();
+            if (!pairing)
+                entryCount = snapshot.value(QStringLiteral("entries")).toArray().size();
             m_diarySnapshotOffer = QVariantMap{
                 {QStringLiteral("deviceId"), deviceId},
                 {QStringLiteral("deviceName"), deviceName},
-                {QStringLiteral("entryCount"), snapshot.value(QStringLiteral("entries")).toArray().size()},
+                {QStringLiteral("entryCount"), entryCount},
+                {QStringLiteral("spaceCount"), spaces.size()},
+                {QStringLiteral("pairing"), pairing},
             };
             emit diarySnapshotOfferChanged();
         });
     connect(m_syncNode, &LanSyncNode::synchronizationFinished, this,
         [this](const QString &deviceId, const QString &errorMessage) {
-            m_activeSynchronizations.remove(deviceId);
+            if (!m_syncNode->hasActiveSession(deviceId))
+                m_activeSynchronizations.remove(deviceId);
             if (m_diarySnapshotOffer.value(QStringLiteral("deviceId")).toString() == deviceId) {
                 m_diarySnapshotOffer.clear();
                 emit diarySnapshotOfferChanged();
@@ -1118,14 +1163,11 @@ void RepositoryAdapter::configureSync(bool automaticSync)
             if (!errorMessage.isEmpty() && !m_revokedDuringSync.contains(deviceId)) {
                 addNotification(QStringLiteral("error"), QStringLiteral("Ошибка синхронизации"),
                     QStringLiteral("%1: %2").arg(deviceDisplayName(deviceId), errorMessage), deviceId);
-            } else if (errorMessage.isEmpty()) {
-                const QVector<Device> paired = m_syncNode->pairedDevices();
-                const bool hasPending = std::any_of(paired.cbegin(), paired.cend(), [](const Device &device) {
-                    return device.hasPendingChanges;
-                });
-                if (hasPending)
-                    scheduleAutomaticSync();
             }
+            if (m_revokedDuringSync.contains(deviceId))
+                m_autoSyncTimer.stop();
+            else
+                scheduleAutomaticSync(true, errorMessage.isEmpty() ? 1500 : 15000);
             m_revokedDuringSync.remove(deviceId);
             emit syncStateChanged();
         });
@@ -1216,26 +1258,30 @@ void RepositoryAdapter::addNotification(
     emit syncStateChanged();
 }
 
-void RepositoryAdapter::scheduleAutomaticSync()
+bool RepositoryAdapter::hasPendingSynchronization() const
+{
+    if (!m_syncNode)
+        return false;
+    const QVector<DiscoveredPeer> peers = m_syncNode->discoveredPeers();
+    return std::any_of(peers.cbegin(), peers.cend(), [this](const DiscoveredPeer &peer) {
+        const auto device = m_sqliteRepository->synchronizationDevice(peer.deviceId);
+        return device && device->hasPendingChanges;
+    });
+}
+
+void RepositoryAdapter::scheduleAutomaticSync(bool onlyWhenPending, int delayMs)
 {
     if (m_shuttingDown || !m_automaticSyncEnabled || !m_syncNode || !m_applicationActive || !m_syncNode->isRunning())
         return;
-    m_autoSyncTimer.start(1500);
+    if (onlyWhenPending && !hasPendingSynchronization())
+        return;
+    m_autoSyncTimer.start(delayMs);
 }
 
 void RepositoryAdapter::runAutomaticSync()
 {
     if (m_shuttingDown || !m_syncNode || !m_applicationActive || !m_syncNode->isRunning() || synchronizing())
         return;
-    const QDateTime now = QDateTime::currentDateTimeUtc();
-    if (m_lastAutoSyncAttempt.isValid()) {
-        const qint64 remaining = 15000 - m_lastAutoSyncAttempt.msecsTo(now);
-        if (remaining > 0) {
-            m_autoSyncTimer.start(static_cast<int>(remaining));
-            return;
-        }
-    }
-
     QVector<Id> candidates;
     const QVector<DiscoveredPeer> peers = m_syncNode->discoveredPeers();
     for (const DiscoveredPeer &peer : peers) {
@@ -1243,9 +1289,6 @@ void RepositoryAdapter::runAutomaticSync()
         if (device && !m_activeSynchronizations.contains(peer.deviceId))
             candidates.push_back(peer.deviceId);
     }
-    if (candidates.isEmpty())
-        return;
-    m_lastAutoSyncAttempt = now;
     for (const Id &deviceId : candidates)
         (void)startSynchronization(deviceId, true);
 }

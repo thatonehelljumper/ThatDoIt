@@ -416,8 +416,9 @@ Item {
     AppDialog {
         id: snapshotDialog
         objectName: "diarySnapshotDialog"
-        title: qsTr("Принять изменения устройства «%1»?")
-            .arg(appRepository.diarySnapshotOffer.deviceName || "")
+        title: appRepository.diarySnapshotOffer.pairing
+            ? qsTr("Принять общие данные устройства «%1»?").arg(appRepository.diarySnapshotOffer.deviceName || "")
+            : qsTr("Принять изменения устройства «%1»?").arg(appRepository.diarySnapshotOffer.deviceName || "")
         onClosed: {
             if (Object.keys(appRepository.diarySnapshotOffer).length > 0)
                 appRepository.cancelDiarySnapshot()
@@ -425,14 +426,20 @@ Item {
         contentItem: ColumnLayout {
             spacing: 12
             Text {
-                text: qsTr("Локальные записи общего ежедневника будут заменены состоянием другого устройства. Получено записей: %1. Личные категории не изменятся.")
-                    .arg(appRepository.diarySnapshotOffer.entryCount || 0)
+                text: appRepository.diarySnapshotOffer.pairing
+                    ? qsTr("Ежедневник и все общие категории на этом устройстве будут заменены состоянием устройства, показавшего код. Получено пространств: %1, записей: %2. Личные категории и их вложения не изменятся.")
+                        .arg(appRepository.diarySnapshotOffer.spaceCount || 0)
+                        .arg(appRepository.diarySnapshotOffer.entryCount || 0)
+                    : qsTr("Локальные записи общего ежедневника будут заменены состоянием другого устройства. Получено записей: %1. Личные категории не изменятся.")
+                        .arg(appRepository.diarySnapshotOffer.entryCount || 0)
                 color: Theme.text
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
             }
             Text {
-                text: qsTr("«Да с бэкапом» сначала скопирует текущие записи с подпунктами, датами и отметками выполнения в локальную категорию «Бэкап». Существующие бэкапы сохраняются.")
+                text: appRepository.diarySnapshotOffer.pairing
+                    ? qsTr("«Да с бэкапом» сначала скопирует текущие общие записи с иерархией, вложениями, датами и отметками выполнения в локальные категории «Бэкап». Существующие бэкапы сохраняются.")
+                    : qsTr("«Да с бэкапом» сначала скопирует текущие записи с подпунктами, датами и отметками выполнения в локальную категорию «Бэкап». Существующие бэкапы сохраняются.")
                 color: Theme.textMuted
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true

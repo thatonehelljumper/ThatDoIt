@@ -17,6 +17,7 @@ Rectangle {
     signal spaceRequested(string spaceId)
     signal createCategoryRequested()
     signal renameCategoryRequested(string spaceId, string currentName)
+    signal deleteCategoryRequested(string spaceId, string currentName)
     signal closeRequested()
 
     color: Theme.sidebar
@@ -171,6 +172,17 @@ Rectangle {
                             ToolTip.text: Accessible.name
                             ToolTip.visible: pointerHovered
                             onClicked: root.renameCategoryRequested(modelData.id, modelData.name)
+                        }
+                        AppButton {
+                            objectName: "deleteCategoryButton"
+                            text: "×"
+                            variant: "ghost"
+                            implicitWidth: 32
+                            implicitHeight: 32
+                            Accessible.name: qsTr("Удалить %1").arg(modelData.name)
+                            ToolTip.text: Accessible.name
+                            ToolTip.visible: pointerHovered
+                            onClicked: root.deleteCategoryRequested(modelData.id, modelData.name)
                         }
                     }
                 }

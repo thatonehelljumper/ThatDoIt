@@ -30,7 +30,8 @@
 namespace ThatDoIt {
 namespace {
 
-constexpr quint32 MaximumFrameBytes = 8 * 1024 * 1024;
+constexpr quint32 MaximumFrameBytes = 32 * 1024 * 1024;
+constexpr quint32 LanProtocolVersion = SyncStateMessage::CurrentProtocolVersion;
 constexpr int MaximumBatchOperations = 100;
 constexpr qint64 DiscoveryLifetimeMs = 9000;
 constexpr qint64 PairingCodeLifetimeMs = 5 * 60 * 1000;
@@ -171,6 +172,7 @@ struct LanSyncNode::Session : public QObject
     QByteArray peerKey;
     Device peerDevice;
     bool pairingRequestReceived = false;
+    bool pairingResponseSent = false;
     bool helloReceived = false;
     bool sentState = false;
     SyncStateMessage peerState;
@@ -189,6 +191,7 @@ struct LanSyncNode::Session : public QObject
     bool peerBlobsComplete = false;
     QJsonObject diarySnapshot;
     bool diarySnapshotOfferReceived = false;
+    QTimer *idleTimer = nullptr;
 
     [[nodiscard]] bool isPairing() const
     {
@@ -244,6 +247,12 @@ struct LanSyncNode::Session : public QObject
                 fail(QStringLiteral("The synchronization connection was interrupted."));
             }
         });
+        idleTimer = new QTimer(this);
+        idleTimer->setSingleShot(true);
+        QObject::connect(idleTimer, &QTimer::timeout, this, [this] {
+            fail(QStringLiteral("The synchronization session timed out. Changes can be synchronized again."));
+        });
+        idleTimer->start(node->m_config.sessionTimeoutMs);
     }
 
     void onEncrypted()
@@ -270,7 +279,7 @@ struct LanSyncNode::Session : public QObject
     {
         QJsonObject hello{
             {QStringLiteral("type"), QStringLiteral("HELLO")},
-            {QStringLiteral("protocol_version"), 1},
+            {QStringLiteral("protocol_version"), static_cast<qint64>(LanProtocolVersion)},
             {QStringLiteral("device_id"), node->m_repository.deviceId()},
             {QStringLiteral("author_id"), node->m_repository.authorId()},
             {QStringLiteral("device_name"), node->m_localDeviceName},
@@ -280,7 +289,7 @@ struct LanSyncNode::Session : public QObject
             {QStringLiteral("key_fingerprint"), node->m_identity.fingerprint()},
             {QStringLiteral("capabilities"), QJsonArray{
                 QStringLiteral("operations"), QStringLiteral("blob_chunks"), QStringLiteral("blob_resume"),
-                QStringLiteral("diary_snapshot")}},
+                QStringLiteral("diary_snapshot"), QStringLiteral("shared_pairing_snapshot")}},
         };
         if (mode == Mode::PairingClient) {
             hello.insert(QStringLiteral("mode"), QStringLiteral("pair_request"));
@@ -298,7 +307,7 @@ struct LanSyncNode::Session : public QObject
     {
         if (!socket || !socket->isEncrypted())
             return;
-        message.insert(QStringLiteral("protocol_version"), 1);
+        message.insert(QStringLiteral("protocol_version"), static_cast<qint64>(LanProtocolVersion));
         const QByteArray payload = QJsonDocument(message).toJson(QJsonDocument::Compact);
         if (payload.size() > MaximumFrameBytes) {
             fail(QStringLiteral("A synchronization message exceeds the frame limit."));
@@ -313,6 +322,8 @@ struct LanSyncNode::Session : public QObject
     {
         if (!socket->isEncrypted())
             return;
+        if (mode == Mode::SyncServer || mode == Mode::SyncClient)
+            idleTimer->start(node->m_config.sessionTimeoutMs);
         input.append(socket->readAll());
         while (input.size() >= 4) {
             const quint32 size = qFromBigEndian<quint32>(reinterpret_cast<const uchar *>(input.constData()));
@@ -340,14 +351,30 @@ struct LanSyncNode::Session : public QObject
     void handleMessage(const QJsonObject &message)
     {
         const QString type = message.value(QStringLiteral("type")).toString();
-        if (message.value(QStringLiteral("protocol_version")).toInt() != 1) {
+        if (message.value(QStringLiteral("protocol_version")).toInt() != static_cast<int>(LanProtocolVersion)) {
             sendError(QStringLiteral("protocol_version"), QStringLiteral("Unsupported protocol version."), false, true);
             return;
         }
         if (type == QStringLiteral("HELLO")) {
             handleHello(message);
+        } else if (type == QStringLiteral("PAIRING_RESULT")) {
+            handlePairingResult(message);
+        } else if (type == QStringLiteral("PAIRING_COMPLETE")) {
+            if (mode != Mode::PairingClient || !message.value(QStringLiteral("accepted")).isBool()) {
+                sendError(QStringLiteral("pairing_complete"), QStringLiteral("Invalid pairing completion."), false, true);
+                return;
+            }
+            finishPairing(message.value(QStringLiteral("accepted")).toBool(),
+                message.value(QStringLiteral("message")).toString(), false);
         } else if (type == QStringLiteral("ERROR")) {
             const QString code = message.value(QStringLiteral("code")).toString();
+            if (mode == Mode::PairingServer && pairingResponseSent) {
+                QString removalError;
+                if (node->m_repository.synchronizationDevice(peerId)
+                    && node->m_repository.removeDevice(peerId, &removalError)) {
+                    emit node->pairedDevicesChanged();
+                }
+            }
             if (code == QStringLiteral("blob_unavailable")) {
                 incomingBlobs.remove(message.value(QStringLiteral("sha256")).toString());
                 maybeCompleteBlobs();
@@ -439,6 +466,7 @@ struct LanSyncNode::Session : public QObject
             {QStringLiteral("type"), QStringLiteral("DIARY_SNAPSHOT")},
             {QStringLiteral("snapshot"), *snapshot},
         });
+        idleTimer->stop();
     }
 
     void handleDiarySnapshot(const QJsonObject &message)
@@ -455,6 +483,7 @@ struct LanSyncNode::Session : public QObject
             return;
         }
         diarySnapshotOfferReceived = true;
+        idleTimer->stop();
         emit node->diarySnapshotOffered(peerId, peerDevice.name, diarySnapshot);
     }
 
@@ -463,6 +492,7 @@ struct LanSyncNode::Session : public QObject
         if (!isSnapshot() || completed)
             return;
         if (mode == Mode::SnapshotClient) {
+            idleTimer->start(node->m_config.sessionTimeoutMs);
             sendFrame(QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("DIARY_SNAPSHOT_RESULT")},
                 {QStringLiteral("accepted"), accepted},
@@ -484,6 +514,59 @@ struct LanSyncNode::Session : public QObject
         }
         finishDiarySnapshot(message.value(QStringLiteral("accepted")).toBool(),
             message.value(QStringLiteral("message")).toString());
+    }
+
+    void finishPairing(bool accepted, const QString &errorMessage, bool notifyHost = true)
+    {
+        if (!isPairing() || completed)
+            return;
+        if (mode == Mode::PairingClient && notifyHost) {
+            idleTimer->start(node->m_config.sessionTimeoutMs);
+            sendFrame(QJsonObject{
+                {QStringLiteral("type"), QStringLiteral("PAIRING_RESULT")},
+                {QStringLiteral("accepted"), accepted},
+                {QStringLiteral("message"), errorMessage},
+            });
+            socket->flush();
+            return;
+        }
+        completed = true;
+        closingSuccessfully = true;
+        if (accepted)
+            emit node->pairedDevicesChanged();
+        emit node->pairingFinished(peerId, errorMessage);
+        socket->flush();
+        socket->disconnectFromHost();
+    }
+
+    void handlePairingResult(const QJsonObject &message)
+    {
+        if (mode != Mode::PairingServer || !pairingResponseSent
+            || !message.value(QStringLiteral("accepted")).isBool()) {
+            sendError(QStringLiteral("pairing_result"), QStringLiteral("Invalid pairing result."), false, true);
+            return;
+        }
+        const bool accepted = message.value(QStringLiteral("accepted")).toBool();
+        QString error = message.value(QStringLiteral("message")).toString();
+        if (accepted) {
+            if (!node->m_repository.trustDevice(peerDevice, peerKey, &error)) {
+                sendError(QStringLiteral("pairing_trust"), error, false, true);
+                return;
+            }
+        } else {
+            QString removalError;
+            if (node->m_repository.synchronizationDevice(peerId)
+                && !node->m_repository.removeDevice(peerId, &removalError)) {
+                error = removalError;
+            }
+            emit node->pairedDevicesChanged();
+        }
+        sendFrame(QJsonObject{
+            {QStringLiteral("type"), QStringLiteral("PAIRING_COMPLETE")},
+            {QStringLiteral("accepted"), accepted},
+            {QStringLiteral("message"), error},
+        });
+        finishPairing(accepted, error);
     }
 
     void handleHello(const QJsonObject &hello)
@@ -540,6 +623,7 @@ struct LanSyncNode::Session : public QObject
             peerDevice.platform = platform == QStringLiteral("windows") ? Device::Platform::Windows
                 : platform == QStringLiteral("android") ? Device::Platform::Android : Device::Platform::Other;
             pairingRequestReceived = true;
+            idleTimer->start(PairingCodeLifetimeMs);
             emit node->pairingRequestsChanged();
             return;
         }
@@ -551,31 +635,37 @@ struct LanSyncNode::Session : public QObject
                 pairingCode, node->m_identity.certificateDer(), peerKey);
             if (serverId != peerId || !isValidId(serverAuthor)
                 || hello.value(QStringLiteral("pairing_proof")).toString() != expectedProof
-                || DeviceIdentity::fingerprintForCertificate(peerKey) != hello.value(QStringLiteral("key_fingerprint")).toString()) {
-                fail(QStringLiteral("The pairing response has an invalid identity or confirmation proof."));
+                || DeviceIdentity::fingerprintForCertificate(peerKey) != hello.value(QStringLiteral("key_fingerprint")).toString()
+                || !hello.value(QStringLiteral("snapshot")).isObject()) {
+                fail(QStringLiteral("The pairing response has an invalid identity, proof or shared snapshot."));
+                return;
+            }
+            peerDevice = {};
+            peerDevice.id = serverId;
+            peerDevice.ownerId = serverAuthor;
+            peerDevice.name = hello.value(QStringLiteral("device_name")).toString().trimmed().left(120);
+            const QString platform = hello.value(QStringLiteral("platform")).toString();
+            peerDevice.platform = platform == QStringLiteral("windows") ? Device::Platform::Windows
+                : platform == QStringLiteral("android") ? Device::Platform::Android : Device::Platform::Other;
+            diarySnapshot = hello.value(QStringLiteral("snapshot")).toObject();
+            if (!diarySnapshot.value(QStringLiteral("spaces")).isArray()
+                || !diarySnapshot.value(QStringLiteral("source_state")).isObject()) {
+                fail(QStringLiteral("The pairing response contains an invalid shared snapshot."));
+                return;
+            }
+            diarySnapshotOfferReceived = true;
+            helloReceived = true;
+            idleTimer->start(PairingCodeLifetimeMs);
+            if (node->m_repository.hasSharedDataForPairing()) {
+                emit node->diarySnapshotOffered(peerId, peerDevice.name, diarySnapshot);
                 return;
             }
             QString error;
-            if (!node->m_repository.adoptAuthorForPairing(serverAuthor, &error)) {
-                sendError(QStringLiteral("pairing_history"), error, false, true);
+            if (!node->m_repository.applyPairingSnapshot(diarySnapshot, peerDevice, peerKey, false, &error)) {
+                sendError(QStringLiteral("pairing_snapshot"), error, false, true);
                 return;
             }
-            Device device;
-            device.id = serverId;
-            device.ownerId = serverAuthor;
-            device.name = hello.value(QStringLiteral("device_name")).toString().trimmed().left(120);
-            const QString platform = hello.value(QStringLiteral("platform")).toString();
-            device.platform = platform == QStringLiteral("windows") ? Device::Platform::Windows
-                : platform == QStringLiteral("android") ? Device::Platform::Android : Device::Platform::Other;
-            if (!node->m_repository.trustDevice(device, peerKey, &error)) {
-                fail(error);
-                return;
-            }
-            completed = true;
-            emit node->pairedDevicesChanged();
-            emit node->pairingFinished(peerId, QString());
-            socket->flush();
-            socket->disconnectFromHost();
+            finishPairing(true, QString());
             return;
         }
 
@@ -686,14 +776,7 @@ struct LanSyncNode::Session : public QObject
 
     bool operationAllowed(const Operation &operation)
     {
-        if (operation.authorId != node->m_repository.authorId())
-            return false;
-        const auto space = node->m_repository.space(operation.spaceId);
-        if (space)
-            return space->syncScope == Space::SyncScope::UserDevices;
-        return operation.type == QStringLiteral("space.create")
-            && operation.spaceId == operation.entityId
-            && operation.payload.value(QStringLiteral("sync_scope")).toString() == QStringLiteral("user_devices")
+        return operation.authorId == node->m_repository.authorId()
             && peerState.availableSpaces.contains(operation.spaceId);
     }
 
@@ -1019,6 +1102,8 @@ bool LanSyncNode::start(const LanSyncConfig &config, QString *errorMessage)
         return reject(errorMessage, QStringLiteral("Qt SSL backend is unavailable."));
     if (config.blobChunkBytes <= 0 || config.blobChunkBytes > 48 * 1024)
         return reject(errorMessage, QStringLiteral("Blob chunk size must be between 1 byte and 48 KiB."));
+    if (config.sessionTimeoutMs <= 0)
+        return reject(errorMessage, QStringLiteral("The synchronization session timeout must be positive."));
     if (!m_identity.open(QFileInfo(m_repository.databasePath()).absolutePath(), m_repository.deviceId(), errorMessage))
         return false;
 
@@ -1100,6 +1185,15 @@ bool LanSyncNode::isRunning() const
     return m_running && m_server && m_server->isListening();
 }
 
+bool LanSyncNode::hasActiveSession(const Id &deviceId) const
+{
+    for (const Session *session : m_sessions) {
+        if (session->isSynchronizing() && !session->completed && session->peerId == deviceId)
+            return true;
+    }
+    return false;
+}
+
 quint16 LanSyncNode::listeningPort() const
 {
     return m_server ? m_server->serverPort() : 0;
@@ -1136,7 +1230,7 @@ void LanSyncNode::announceNow()
     ++m_announcementSequence;
     const QByteArray announcement = QJsonDocument(QJsonObject{
         {QStringLiteral("service"), QStringLiteral("thatdoit-lan")},
-        {QStringLiteral("protocol_version"), 1},
+        {QStringLiteral("protocol_version"), static_cast<qint64>(LanProtocolVersion)},
         {QStringLiteral("device_id"), m_repository.deviceId()},
         {QStringLiteral("device_name"), m_localDeviceName},
         {QStringLiteral("port"), m_server->serverPort()},
@@ -1166,7 +1260,7 @@ void LanSyncNode::readDiscovery()
         const int port = object.value(QStringLiteral("port")).toInt();
         const QString fingerprint = object.value(QStringLiteral("key_fingerprint")).toString();
         if (object.value(QStringLiteral("service")).toString() != QStringLiteral("thatdoit-lan")
-            || object.value(QStringLiteral("protocol_version")).toInt() != 1
+            || object.value(QStringLiteral("protocol_version")).toInt() != static_cast<int>(LanProtocolVersion)
             || !isValidId(deviceId) || deviceId == m_repository.deviceId()
             || port <= 0 || port > 65535 || fingerprint.size() != 64) {
             continue;
@@ -1255,7 +1349,8 @@ QVector<PairingRequest> LanSyncNode::pendingPairingRequests() const
 {
     QVector<PairingRequest> result;
     for (const Session *session : m_sessions) {
-        if (session->mode == Session::Mode::PairingServer && session->pairingRequestReceived)
+        if (session->mode == Session::Mode::PairingServer && session->pairingRequestReceived
+            && !session->pairingResponseSent)
             result.push_back(session->pairingRequest);
     }
     return result;
@@ -1277,6 +1372,7 @@ bool LanSyncNode::requestPairing(const DiscoveredPeer &peer, const QString &code
     session->pairingCode = code;
     session->socket = new QSslSocket(session);
     session->configure();
+    session->idleTimer->start(PairingCodeLifetimeMs);
     m_sessions.push_back(session);
     session->socket->connectToHostEncrypted(peer.address.toString(), peer.port);
     return accept(errorMessage);
@@ -1286,7 +1382,7 @@ bool LanSyncNode::confirmPairing(const Id &deviceId, bool accepted, QString *err
 {
     for (Session *session : std::as_const(m_sessions)) {
         if (session->mode != Session::Mode::PairingServer || !session->pairingRequestReceived
-            || session->peerId != deviceId) {
+            || session->pairingResponseSent || session->peerId != deviceId) {
             continue;
         }
         if (!accepted) {
@@ -1294,13 +1390,10 @@ bool LanSyncNode::confirmPairing(const Id &deviceId, bool accepted, QString *err
             emit pairingRequestsChanged();
             return accept(errorMessage);
         }
-        if (session->peerDevice.ownerId != m_repository.authorId() && !session->pairingRequest.hasEmptyHistory) {
-            return reject(errorMessage,
-                QStringLiteral("A device with an existing different user history cannot join this profile."));
-        }
+        const auto snapshot = m_repository.sharedSnapshot();
+        if (!snapshot)
+            return reject(errorMessage, QStringLiteral("Cannot read the shared state for pairing."));
         session->peerDevice.ownerId = m_repository.authorId();
-        if (!m_repository.trustDevice(session->peerDevice, session->peerKey, errorMessage))
-            return false;
         QJsonObject response{
             {QStringLiteral("type"), QStringLiteral("HELLO")},
             {QStringLiteral("mode"), QStringLiteral("pair_accept")},
@@ -1313,15 +1406,13 @@ bool LanSyncNode::confirmPairing(const Id &deviceId, bool accepted, QString *err
             {QStringLiteral("key_fingerprint"), m_identity.fingerprint()},
             {QStringLiteral("pairing_proof"), pairingProof(
                 m_pairingCode, session->peerKey, m_identity.certificateDer())},
+            {QStringLiteral("snapshot"), *snapshot},
         };
+        session->pairingResponseSent = true;
+        session->idleTimer->start(m_config.sessionTimeoutMs);
         session->sendFrame(response);
-        session->closingSuccessfully = true;
-        session->completed = true;
         session->socket->flush();
-        emit pairedDevicesChanged();
         emit pairingRequestsChanged();
-        emit pairingFinished(deviceId, QString());
-        session->socket->disconnectFromHost();
         m_pairingCode.clear();
         m_pairingCodeExpiresAt = {};
         m_pairingFailures = 0;
@@ -1353,8 +1444,9 @@ bool LanSyncNode::startSyncSession(
     if (!peer.keyFingerprint.isEmpty() && DeviceIdentity::fingerprintForCertificate(peerKey) != peer.keyFingerprint)
         return reject(errorMessage, QStringLiteral("The discovered device key does not match the paired key."));
     for (const Session *session : m_sessions) {
-        if (session->isSynchronizing() && !session->completed && session->peerId == peer.deviceId)
-            return reject(errorMessage, QStringLiteral("A synchronization session with this device is already active."));
+        if ((session->isSynchronizing() || session->isPairing()) && !session->completed
+            && session->peerId == peer.deviceId)
+            return reject(errorMessage, QStringLiteral("A synchronization or pairing session with this device is already active."));
     }
 
     auto *session = new Session;
@@ -1376,16 +1468,26 @@ bool LanSyncNode::completeDiarySnapshot(
     const Id &deviceId, bool accepted, bool createBackup, QString *errorMessage)
 {
     for (Session *session : std::as_const(m_sessions)) {
-        if (session->mode != Session::Mode::SnapshotClient || session->peerId != deviceId
+        const bool pairing = session->mode == Session::Mode::PairingClient;
+        if ((!pairing && session->mode != Session::Mode::SnapshotClient) || session->peerId != deviceId
             || !session->diarySnapshotOfferReceived || session->completed) {
             continue;
         }
-        if (accepted && !m_repository.applyDiarySnapshot(session->diarySnapshot, createBackup, errorMessage))
-            return false;
-        session->finishDiarySnapshot(accepted, QString());
+        if (accepted) {
+            const bool applied = pairing
+                ? m_repository.applyPairingSnapshot(
+                    session->diarySnapshot, session->peerDevice, session->peerKey, createBackup, errorMessage)
+                : m_repository.applyDiarySnapshot(session->diarySnapshot, createBackup, errorMessage);
+            if (!applied)
+                return false;
+        }
+        if (pairing)
+            session->finishPairing(accepted, QString());
+        else
+            session->finishDiarySnapshot(accepted, QString());
         return accept(errorMessage);
     }
-    return reject(errorMessage, QStringLiteral("The diary snapshot is no longer available."));
+    return reject(errorMessage, QStringLiteral("The snapshot is no longer available."));
 }
 
 bool LanSyncNode::renameDevice(const Id &deviceId, const QString &name, QString *errorMessage)

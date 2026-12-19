@@ -98,6 +98,7 @@ public:
     Q_INVOKABLE QString createSpace(const QString &name, bool localOnly = false);
     Q_INVOKABLE bool renameSpace(const QString &spaceId, const QString &name);
     Q_INVOKABLE bool setSpaceSyncScope(const QString &spaceId, bool localOnly);
+    Q_INVOKABLE bool deleteSpace(const QString &spaceId);
     Q_INVOKABLE QString createEntry(
         const QString &spaceId,
         const QString &dateIso,
@@ -146,6 +147,8 @@ signals:
     void appearanceChanged();
     void syncStateChanged();
     void diarySnapshotOfferChanged();
+    void conflictDetected(const QString &conflictId);
+    void conflictResolved(const QString &conflictId);
 
 private:
     struct Notification {
@@ -171,7 +174,8 @@ private:
     void addNotification(
         const QString &kind, const QString &title, const QString &text, const QString &targetId = QString());
     void saveReadConflicts() const;
-    void scheduleAutomaticSync();
+    [[nodiscard]] bool hasPendingSynchronization() const;
+    void scheduleAutomaticSync(bool onlyWhenPending = false, int delayMs = 1500);
     void runAutomaticSync();
     bool apply(bool success, const QString &error);
     bool updateEffectiveDark();
@@ -192,6 +196,7 @@ private:
     Device m_currentDevice;
     QVector<Notification> m_notifications;
     QSet<QString> m_readConflictIds;
+    QSet<QString> m_unresolvedConflictIds;
     QSet<QString> m_knownPairingRequests;
     QSet<QString> m_activeSynchronizations;
     QSet<QString> m_revokedDuringSync;
@@ -200,7 +205,6 @@ private:
     QVariantMap m_diarySnapshotOffer;
     QTimer m_autoSyncTimer;
     QTimer m_activeSyncTimer;
-    QDateTime m_lastAutoSyncAttempt;
     bool m_applicationActive = true;
     bool m_automaticSyncEnabled = false;
     bool m_networkRequested = false;

@@ -53,7 +53,11 @@ const Id &MockAppRepository::builtInDiaryId()
 
 QVector<Space> MockAppRepository::spaces() const
 {
-    QVector<Space> result = m_spaces;
+    QVector<Space> result;
+    for (const Space &space : m_spaces) {
+        if (space.deletedAt.isNull())
+            result.push_back(space);
+    }
     std::sort(result.begin(), result.end(), [](const Space &left, const Space &right) {
         if (left.kind != right.kind)
             return left.kind == Space::Kind::Diary;
@@ -67,7 +71,7 @@ QVector<Space> MockAppRepository::spaces() const
 std::optional<Space> MockAppRepository::space(const Id &spaceId) const
 {
     const int index = indexOfSpace(spaceId);
-    if (index < 0)
+    if (index < 0 || !m_spaces.at(index).deletedAt.isNull())
         return std::nullopt;
     return m_spaces.at(index);
 }
@@ -203,7 +207,8 @@ bool MockAppRepository::createSpace(const Space &space, QString *errorMessage)
 {
     if (!validate(space, errorMessage))
         return false;
-    if (space.kind != Space::Kind::Category || space.id == builtInDiaryId())
+    if (space.kind != Space::Kind::Category || space.id == builtInDiaryId()
+        || !space.deletedAt.isNull())
         return reject(errorMessage, QStringLiteral("Можно создать только обычную категорию."));
     if (indexOfSpace(space.id) >= 0)
         return reject(errorMessage, QStringLiteral("Категория с таким идентификатором уже существует."));
@@ -215,7 +220,7 @@ bool MockAppRepository::createSpace(const Space &space, QString *errorMessage)
 bool MockAppRepository::renameSpace(const Id &spaceId, const QString &name, QString *errorMessage)
 {
     const int index = indexOfSpace(spaceId);
-    if (index < 0)
+    if (index < 0 || !m_spaces.at(index).deletedAt.isNull())
         return reject(errorMessage, QStringLiteral("Категория не найдена."));
     if (name.trimmed().isEmpty())
         return reject(errorMessage, QStringLiteral("Введите название категории."));
@@ -228,7 +233,7 @@ bool MockAppRepository::setSpaceSyncScope(
     const Id &spaceId, Space::SyncScope syncScope, QString *errorMessage)
 {
     const int index = indexOfSpace(spaceId);
-    if (index < 0)
+    if (index < 0 || !m_spaces.at(index).deletedAt.isNull())
         return reject(errorMessage, QStringLiteral("Пространство не найдено."));
     if (syncScope != Space::SyncScope::LocalOnly && syncScope != Space::SyncScope::UserDevices) {
         return reject(errorMessage, QStringLiteral("Неизвестная область синхронизации."));
@@ -238,13 +243,33 @@ bool MockAppRepository::setSpaceSyncScope(
     return accept(errorMessage);
 }
 
+bool MockAppRepository::deleteSpace(const Id &spaceId, QString *errorMessage)
+{
+    const int index = indexOfSpace(spaceId);
+    if (index < 0)
+        return reject(errorMessage, QStringLiteral("Категория не найдена."));
+    if (m_spaces.at(index).kind != Space::Kind::Category || spaceId == builtInDiaryId())
+        return reject(errorMessage, QStringLiteral("Встроенный ежедневник нельзя удалить."));
+    if (!m_spaces.at(index).deletedAt.isNull())
+        return accept(errorMessage);
+    m_spaces[index].deletedAt = nowUtc();
+    for (const Entry &entry : m_entries) {
+        if (entry.spaceId == spaceId)
+            m_deleted.insert(entry.id);
+    }
+    emit spacesChanged();
+    emit entriesChanged(spaceId, QDate());
+    return accept(errorMessage);
+}
+
 bool MockAppRepository::createEntry(const Entry &requestedEntry, QString *errorMessage)
 {
     Entry newEntry = requestedEntry;
     newEntry.position = 0;
     if (!validate(newEntry, errorMessage))
         return false;
-    if (indexOfSpace(newEntry.spaceId) < 0)
+    const int spaceIndex = indexOfSpace(newEntry.spaceId);
+    if (spaceIndex < 0 || !m_spaces.at(spaceIndex).deletedAt.isNull())
         return reject(errorMessage, QStringLiteral("Пространство не найдено."));
     if (indexOfEntry(newEntry.id, true) >= 0)
         return reject(errorMessage, QStringLiteral("Запись с таким идентификатором уже существует."));

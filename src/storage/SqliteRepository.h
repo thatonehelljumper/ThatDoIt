@@ -62,6 +62,7 @@ public:
     bool renameSpace(const Id &spaceId, const QString &name, QString *errorMessage = nullptr) override;
     bool setSpaceSyncScope(
         const Id &spaceId, Space::SyncScope syncScope, QString *errorMessage = nullptr) override;
+    bool deleteSpace(const Id &spaceId, QString *errorMessage = nullptr) override;
 
     bool createEntry(const Entry &entry, QString *errorMessage = nullptr) override;
     bool setEntryText(const Id &entryId, const QString &text, QString *errorMessage = nullptr) override;
@@ -98,7 +99,12 @@ public:
 
     [[nodiscard]] QList<Id> sharedSpaceIds() const;
     [[nodiscard]] std::optional<QJsonObject> diarySnapshot() const;
+    [[nodiscard]] std::optional<QJsonObject> sharedSnapshot() const;
+    [[nodiscard]] bool hasSharedDataForPairing() const;
     bool applyDiarySnapshot(const QJsonObject &snapshot, bool createBackup, QString *errorMessage = nullptr);
+    bool applyPairingSnapshot(
+        const QJsonObject &snapshot, const Device &host, const QByteArray &hostKey,
+        bool createBackup, QString *errorMessage = nullptr);
     [[nodiscard]] bool hasPendingSharedChanges(const Operation::CausalState &synchronizedSequences) const;
     [[nodiscard]] QVector<Device> synchronizationDevices() const;
     [[nodiscard]] std::optional<Device> synchronizationDevice(const Id &deviceId) const;
@@ -137,6 +143,7 @@ private:
     bool ensureIdentity(QString *errorMessage);
     bool ensureBuiltInDiary(QString *errorMessage);
 
+    [[nodiscard]] std::optional<Space> spaceRecord(const Id &spaceId, bool includeDeleted) const;
     [[nodiscard]] std::optional<Entry> entryRecord(
         const Id &entryId, bool includeDeleted, bool *deleted = nullptr) const;
     [[nodiscard]] QVector<Entry> childEntries(const Id &parentId, bool includeDeleted) const;
@@ -168,6 +175,9 @@ private:
     bool materializeOperation(const Operation &operation, QString *errorMessage);
     bool materializeDiaryReplacement(const Operation &operation, QString *errorMessage);
     bool createDiaryBackupInTransaction(QString *errorMessage);
+    bool createSharedBackupInTransaction(QString *errorMessage);
+    bool applySharedSnapshotInTransaction(const QJsonObject &snapshot, QString *errorMessage);
+    [[nodiscard]] Operation::CausalState pairingBaseline() const;
     bool materializeResolution(const Operation &operation, QString *errorMessage);
     bool materializeSelection(const Operation &resolution, QSet<Id> &visiting, QString *errorMessage);
     [[nodiscard]] QVector<Operation> entityOperations(const Id &entityId) const;

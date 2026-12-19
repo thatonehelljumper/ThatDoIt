@@ -18,6 +18,7 @@ ApplicationWindow {
     property string selectedDate: Qt.formatDate(new Date(), "yyyy-MM-dd")
     property string selectedTaskId: ""
     property string selectedConflictId: ""
+    property string conflictReturnPage: "notifications"
     property string dismissedError: ""
     readonly property bool compact: width < 900
     readonly property bool showThirdArea: width >= 1180
@@ -43,6 +44,16 @@ ApplicationWindow {
         target: Theme
         function onAccentColorChanged() { window.applySystemBars() }
         function onDarkChanged() { window.applySystemBars() }
+    }
+
+    Connections {
+        target: appRepository
+        function onConflictDetected(conflictId) { window.openConflict(conflictId) }
+        function onConflictResolved(conflictId) {
+            if (window.currentPage === "conflict" && window.selectedConflictId === conflictId)
+                window.closeConflict()
+        }
+        function onSyncStateChanged() { window.closeConflictIfResolved() }
     }
 
     Component.onCompleted: {
@@ -119,6 +130,8 @@ ApplicationWindow {
     }
 
     function openConflict(conflictId) {
+        if (currentPage !== "conflict")
+            conflictReturnPage = currentPage
         searchView.deactivate()
         window.clearInputFocus()
         selectedTaskId = ""
@@ -126,6 +139,23 @@ ApplicationWindow {
         currentPage = "conflict"
         navigationDrawer.close()
         historyDrawer.close()
+    }
+
+    function closeConflict() {
+        const returnPage = conflictReturnPage === "conflict" ? "notifications" : conflictReturnPage
+        conflictReturnPage = "notifications"
+        navigate(returnPage)
+    }
+
+    function closeConflictIfResolved() {
+        if (currentPage !== "conflict")
+            return
+        const unresolved = appRepository.conflicts
+        for (let index = 0; index < unresolved.length; ++index) {
+            if (unresolved[index].id === selectedConflictId)
+                return
+        }
+        closeConflict()
     }
 
     function pageIndex() {
@@ -213,7 +243,7 @@ ApplicationWindow {
             return
         }
         if (currentPage === "conflict") {
-            navigate("notifications")
+            closeConflict()
             return
         }
         if (currentPage !== "home") {
@@ -259,6 +289,12 @@ ApplicationWindow {
                 categoryDialog.editingSpaceId = spaceId
                 categoryDialog.categoryName = currentName
                 categoryDialog.open()
+            }
+            onDeleteCategoryRequested: function(spaceId, currentName) {
+                navigationDrawer.close()
+                deleteCategoryDialog.spaceId = spaceId
+                deleteCategoryDialog.spaceName = currentName
+                deleteCategoryDialog.open()
             }
         }
 
@@ -344,9 +380,13 @@ ApplicationWindow {
                         DevicesView {}
                         SettingsView {}
                         ConflictView {
+                            objectName: "conflictView"
                             conflictId: window.selectedConflictId
-                            onResolved: window.navigate("notifications")
-                            onBackRequested: window.navigate("notifications")
+                            onResolved: {
+                                if (window.currentPage === "conflict")
+                                    window.closeConflict()
+                            }
+                            onBackRequested: window.closeConflict()
                         }
                     }
 
@@ -488,6 +528,12 @@ ApplicationWindow {
                 categoryDialog.categoryName = currentName
                 categoryDialog.open()
             }
+            onDeleteCategoryRequested: function(spaceId, currentName) {
+                navigationDrawer.close()
+                deleteCategoryDialog.spaceId = spaceId
+                deleteCategoryDialog.spaceName = currentName
+                deleteCategoryDialog.open()
+            }
             onCloseRequested: navigationDrawer.close()
         }
     }
@@ -590,6 +636,42 @@ ApplicationWindow {
                 var id = appRepository.createSpace(categoryNameField.text, categoryScope.currentIndex === 1)
                 if (id) window.openSpace(id)
             }
+        }
+    }
+
+    AppDialog {
+        id: deleteCategoryDialog
+        objectName: "deleteCategoryDialog"
+        property string spaceId: ""
+        property string spaceName: ""
+        title: qsTr("Удалить категорию?")
+        contentItem: ColumnLayout {
+            spacing: 12
+            Text {
+                text: qsTr("Категория «%1» и её записи будут скрыты как удалённые. Для общей категории удаление синхронизируется с другими устройствами. Это действие не удаляет встроенный ежедневник.")
+                    .arg(deleteCategoryDialog.spaceName)
+                color: Theme.text
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                AppButton {
+                    text: qsTr("Отмена")
+                    variant: "ghost"
+                    onClicked: deleteCategoryDialog.close()
+                }
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    text: qsTr("Удалить")
+                    variant: "primary"
+                    onClicked: deleteCategoryDialog.accept()
+                }
+            }
+        }
+        onAccepted: {
+            if (appRepository.deleteSpace(spaceId) && window.selectedSpaceId === spaceId)
+                window.openSpace(appRepository.diarySpaceId())
         }
     }
 

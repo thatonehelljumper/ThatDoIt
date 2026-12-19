@@ -47,6 +47,8 @@ bool validate(const Space &space, QString *errorMessage)
     }
     if (!space.createdAt.isValid())
         return reject(errorMessage, QStringLiteral("Space.createdAt must be valid."));
+    if (!validNullableDateTime(space.deletedAt))
+        return reject(errorMessage, QStringLiteral("Space.deletedAt must be null or valid."));
     return accept(errorMessage);
 }
 
