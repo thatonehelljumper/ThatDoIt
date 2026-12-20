@@ -12,6 +12,8 @@ if not defined JAVA_HOME set "JAVA_HOME=C:\Program Files (x86)\Android\openjdk\j
 if not defined ANDROID_HOME set "ANDROID_HOME=C:\Program Files (x86)\Android\android-sdk"
 if not defined ANDROID_NDK_ROOT set "ANDROID_NDK_ROOT=%ANDROID_HOME%\ndk\26.1.10909125"
 if not defined QT_HOST_PATH set "QT_HOST_PATH=C:\Qt\6.8.2\mingw_64"
+if not defined ANDROID_BUILD_TOOLS set "ANDROID_BUILD_TOOLS=%ANDROID_HOME%\build-tools\35.0.0"
+if not defined SIGNING_PROPERTIES set "SIGNING_PROPERTIES=%SOURCE_DIR%\.signing\android.properties"
 
 set "ANDROID_SDK_ROOT=%ANDROID_HOME%"
 set "ANDROID_NDK_HOME=%ANDROID_NDK_ROOT%"
@@ -44,10 +46,73 @@ if exist "%BUILD_DIR%\android-build\gradlew.bat" (
 )
 
 if /I "%BUILD_TYPE%"=="Debug" (
-  call "%ANDROID_HOME%\build-tools\35.0.0\apksigner.bat" verify --verbose "%APK%"
+  call "%ANDROID_BUILD_TOOLS%\apksigner.bat" verify --verbose "%APK%"
   if errorlevel 1 exit /b 5
   echo Android arm64 debug-signed test APK built: "%APK%"
-) else (
-  echo Android arm64 unsigned Release APK built: "%APK%"
+  exit /b 0
 )
+
+if not exist "%SIGNING_PROPERTIES%" (
+  echo Signing configuration not found: "%SIGNING_PROPERTIES%"
+  exit /b 6
+)
+set "THATDOIT_KEYSTORE="
+set "THATDOIT_KEY_ALIAS="
+set "THATDOIT_STORE_PASSWORD="
+set "THATDOIT_KEY_PASSWORD="
+for /f "usebackq eol=# tokens=1,* delims==" %%A in ("%SIGNING_PROPERTIES%") do (
+  if /I "%%A"=="storeFile" set "THATDOIT_KEYSTORE=%%B"
+  if /I "%%A"=="keyAlias" set "THATDOIT_KEY_ALIAS=%%B"
+  if /I "%%A"=="storePassword" set "THATDOIT_STORE_PASSWORD=%%B"
+  if /I "%%A"=="keyPassword" set "THATDOIT_KEY_PASSWORD=%%B"
+)
+if not defined THATDOIT_KEYSTORE (
+  echo Missing storeFile in signing configuration
+  exit /b 6
+)
+if not defined THATDOIT_KEY_ALIAS (
+  echo Missing keyAlias in signing configuration
+  exit /b 6
+)
+if not defined THATDOIT_STORE_PASSWORD (
+  echo Missing storePassword in signing configuration
+  exit /b 6
+)
+if not defined THATDOIT_KEY_PASSWORD (
+  echo Missing keyPassword in signing configuration
+  exit /b 6
+)
+if not exist "%THATDOIT_KEYSTORE%" (
+  echo Keystore not found: "%THATDOIT_KEYSTORE%"
+  exit /b 6
+)
+
+set "ALIGNED_APK=%BUILD_DIR%\android-build\ThatDoIt-aligned.apk"
+set "SIGNED_APK=%BUILD_DIR%\android-build\ThatDoIt-signed.apk"
+"%ANDROID_BUILD_TOOLS%\zipalign.exe" -f -p 4 "%APK%" "%ALIGNED_APK%"
+if errorlevel 1 (
+  echo APK alignment failed
+  exit /b 6
+)
+call "%ANDROID_BUILD_TOOLS%\apksigner.bat" sign ^
+  --ks "%THATDOIT_KEYSTORE%" ^
+  --ks-key-alias "%THATDOIT_KEY_ALIAS%" ^
+  --ks-pass env:THATDOIT_STORE_PASSWORD ^
+  --key-pass env:THATDOIT_KEY_PASSWORD ^
+  --out "%SIGNED_APK%" "%ALIGNED_APK%"
+if errorlevel 1 (
+  echo APK signing failed
+  exit /b 6
+)
+move /y "%SIGNED_APK%" "%APK%" >nul
+if errorlevel 1 (
+  echo Cannot replace unsigned APK with signed APK
+  exit /b 6
+)
+del /q "%ALIGNED_APK%" >nul 2>&1
+call "%ANDROID_BUILD_TOOLS%\apksigner.bat" verify --verbose --print-certs "%APK%"
+if errorlevel 1 exit /b 6
+"%ANDROID_BUILD_TOOLS%\zipalign.exe" -c -p 4 "%APK%"
+if errorlevel 1 exit /b 6
+echo Android arm64 signed Release APK built: "%APK%"
 exit /b 0

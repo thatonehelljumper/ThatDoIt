@@ -72,6 +72,9 @@ docs/mvp.local.md
 docs/agent-tasks.local.md
 docs/*.local.md
 
+# ===== Локальные ключи и параметры подписи (не коммитим!) =====
+.signing/
+
 # ===== Локальные данные приложения (не коммитим!) =====
 hub/data/
 data/
