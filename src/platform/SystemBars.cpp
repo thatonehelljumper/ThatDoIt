@@ -2,6 +2,8 @@
 
 #include <QColor>
 
+#include <cmath>
+
 #if defined(Q_OS_ANDROID)
 #include <QGuiApplication>
 #include <QJniEnvironment>
@@ -10,8 +12,7 @@
 
 namespace ThatDoIt {
 
-void SystemBars::apply(const QString &statusBarColor, const QString &navigationBarColor,
-                       bool lightStatusBarIcons, bool lightNavigationBarIcons)
+void SystemBars::apply(const QString &navigationBarColor)
 {
 #if defined(Q_OS_ANDROID)
     if (!QNativeInterface::QAndroidApplication::isActivityContext())
@@ -24,6 +25,19 @@ void SystemBars::apply(const QString &statusBarColor, const QString &navigationB
         return jint((0xffu << 24) | (uint(color.red()) << 16)
             | (uint(color.green()) << 8) | uint(color.blue()));
     };
+    auto isLightBackground = [](const QString &hex) {
+        const QColor color(hex);
+        if (!color.isValid())
+            return false;
+        const auto channel = [](qreal value) {
+            return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+        };
+        const qreal luminance = 0.2126 * channel(color.redF())
+            + 0.7152 * channel(color.greenF()) + 0.0722 * channel(color.blueF());
+        return 1.05 / (luminance + 0.05) >= 4.5;
+    };
+
+    const bool darkNavigationBarIcons = isLightBackground(navigationBarColor);
 
     QJniEnvironment environment;
     const QJniObject activity = QNativeInterface::QAndroidApplication::context();
@@ -36,18 +50,10 @@ void SystemBars::apply(const QString &statusBarColor, const QString &navigationB
 
     const jint sdk = QJniObject::getStaticField<jint>("android/os/Build$VERSION", "SDK_INT");
 
-    window.callMethod<void>("setStatusBarColor", "(I)V", toArgb(statusBarColor));
     window.callMethod<void>("setNavigationBarColor", "(I)V", toArgb(navigationBarColor));
-    if (sdk >= 27)
+    if (sdk >= 29)
         window.callMethod<void>("setNavigationBarContrastEnforced", "(Z)V", false);
-
     if (sdk >= 35) {
-        // На Android 15+ цвета могут игнорироваться при edge-to-edge: отключаем
-        // системный скрим и задаём фон окна для нижней системной полосы.
-        if (sdk >= 29) {
-            window.callMethod<void>("setStatusBarContrastEnforced", "(Z)V", false);
-            window.callMethod<void>("setNavigationBarContrastEnforced", "(Z)V", false);
-        }
         const QJniObject background("android/graphics/drawable/ColorDrawable", "(I)V",
             toArgb(navigationBarColor));
         window.callMethod<void>("setBackgroundDrawable",
@@ -59,21 +65,17 @@ void SystemBars::apply(const QString &statusBarColor, const QString &navigationB
         const QJniObject controller = window.callObjectMethod(
             "getInsetsController", "()Landroid/view/WindowInsetsController;");
         if (controller.isValid()) {
-            controller.callMethod<void>("setAppearanceLightStatusBars", "(Z)V",
-                lightStatusBarIcons);
             controller.callMethod<void>("setAppearanceLightNavigationBars", "(Z)V",
-                lightNavigationBarIcons);
+                darkNavigationBarIcons);
         }
     } else {
         const QJniObject decorView = window.callObjectMethod(
             "getDecorView", "()Landroid/view/View;");
         if (decorView.isValid()) {
-            jint flags = 0;
-            // Флаги означают «светлый фон → тёмные иконки».
-            if (sdk >= 23 && lightStatusBarIcons)
-                flags |= 0x00002000; // SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-            if (sdk >= 26 && lightNavigationBarIcons)
-                flags |= 0x00000010; // SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            jint flags = decorView.callMethod<jint>("getSystemUiVisibility", "()I");
+            flags &= ~0x00000010; // SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            if (sdk >= 26 && darkNavigationBarIcons)
+                flags |= 0x00000010;
             decorView.callMethod<void>("setSystemUiVisibility", "(I)V", flags);
         }
     }

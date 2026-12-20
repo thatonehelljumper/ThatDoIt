@@ -52,12 +52,12 @@ Rectangle {
                     height: 34
                     radius: 10
                     color: Theme.accent
-                    Text {
+                    Image {
                         anchors.centerIn: parent
-                        text: "✓"
-                        color: Theme.accentForeground
-                        font.pixelSize: 21
-                        font.bold: true
+                        source: "icons/atom.png"
+                        width: 30
+                        height: 30
+                        sourceSize: Qt.size(60, 60)
                     }
                 }
                 Text {
@@ -70,7 +70,7 @@ Rectangle {
                 AppButton {
                     objectName: "navigationCloseButton"
                     visible: root.closeVisible
-                    text: "×"
+                    iconSource: "icons/x.png"
                     variant: "ghost"
                     implicitWidth: 36
                     Accessible.name: qsTr("Закрыть меню")
@@ -136,11 +136,12 @@ Rectangle {
                     Layout.fillWidth: true
                 }
                 AppButton {
-                    text: "+"
+                    iconSource: "icons/plus.png"
                     variant: "ghost"
                     implicitWidth: 34
                     implicitHeight: 32
-                    ToolTip.text: qsTr("Создать категорию")
+                    Accessible.name: qsTr("Создать категорию")
+                    ToolTip.text: Accessible.name
                     ToolTip.visible: pointerHovered
                     onClicked: root.createCategoryRequested()
                 }
@@ -168,7 +169,7 @@ Rectangle {
                             onClicked: root.spaceRequested(modelData.id)
                         }
                         AppButton {
-                            text: "✎"
+                            iconSource: "icons/edit.png"
                             variant: "ghost"
                             implicitWidth: 32
                             implicitHeight: 32
@@ -179,7 +180,7 @@ Rectangle {
                         }
                         AppButton {
                             objectName: "deleteCategoryButton"
-                            text: "×"
+                            iconSource: "icons/x.png"
                             variant: "ghost"
                             implicitWidth: 32
                             implicitHeight: 32

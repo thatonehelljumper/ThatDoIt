@@ -32,13 +32,12 @@ CheckBox {
             border.width: control.activeFocus ? 2 : (control.checked ? 0 : 1)
             border.color: control.activeFocus ? Theme.accent : (control.hovered ? Theme.textMuted : Theme.border)
 
-            Text {
+            AppCheckMark {
                 anchors.centerIn: parent
-                text: "✓"
                 visible: control.checked
-                color: Theme.accentForeground
-                font.pixelSize: 15
-                font.bold: true
+                width: 14
+                height: 14
+                color: control.enabled ? Theme.accentForeground : Theme.textFaint
             }
         }
     }

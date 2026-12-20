@@ -201,15 +201,14 @@ ApplicationWindow {
         }
     }
 
-    // Мобильная шапка и верхняя системная полоса Android сразу используют
-    // акцент темы; обнаружение первого касания на окраску не влияет.
+    // Мобильная шапка Android сразу использует акцент темы;
+    // обнаружение первого касания на окраску не влияет.
     readonly property bool accentChrome: window.compact && Qt.platform.os === "android"
 
     function applySystemBars() {
         if (typeof systemBars === "undefined" || !systemBars)
             return
-        systemBars.apply(window.accentChrome ? Theme.accent : Theme.surface,
-            Theme.systemBarsFill, window.accentChrome ? false : Theme.dark, Theme.dark)
+        systemBars.apply(Theme.systemBarsFill)
     }
 
     function updateAndroidGestures() {
@@ -322,7 +321,8 @@ ApplicationWindow {
                         anchors.leftMargin: 10
                         anchors.rightMargin: 18
                         AppButton {
-                            text: "☰"
+                            iconSource: "icons/menu.png"
+                            iconSize: 20
                             variant: window.accentChrome ? "primary" : "ghost"
                             implicitWidth: 42
                             Accessible.name: qsTr("Открыть навигацию")
@@ -384,7 +384,10 @@ ApplicationWindow {
                         DevicesView {
                             screenActive: window.currentPage === "devices"
                         }
-                        SettingsView {}
+                        SettingsView {
+                            onHideToTrayRequested: window.hide()
+                            onDeleteAllDataRequested: deleteAllDataDialog.open()
+                        }
                         ConflictView {
                             objectName: "conflictView"
                             conflictId: window.selectedConflictId
@@ -685,6 +688,53 @@ ApplicationWindow {
         }
     }
 
+    AppDialog {
+        id: deleteAllDataDialog
+        objectName: "deleteAllDataDialog"
+        title: qsTr("Удалить все данные?")
+        preferredWidth: 460
+        contentItem: ColumnLayout {
+            spacing: 12
+            Text {
+                text: qsTr("Все записи, задачи, категории и изображения на этом устройстве будут удалены без возможности восстановления. Сопряжённые устройства будут отключены. Настройки приложения сохранятся.")
+                color: Theme.text
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+            Text {
+                text: qsTr("Данные на других устройствах не удаляются.")
+                color: Theme.dangerText
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                AppButton {
+                    text: qsTr("Отмена")
+                    variant: "ghost"
+                    onClicked: deleteAllDataDialog.close()
+                }
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    objectName: "confirmDeleteAllDataButton"
+                    text: qsTr("Удалить всё")
+                    variant: "danger"
+                    onClicked: deleteAllDataDialog.accept()
+                }
+            }
+        }
+        onAccepted: {
+            if (!appRepository.clearAllData())
+                return
+            window.selectedTaskId = ""
+            window.selectedConflictId = ""
+            window.selectedSpaceId = appRepository.diarySpaceId()
+            window.selectedDate = window.today()
+            window.navigate("home")
+        }
+    }
+
     Rectangle {
         parent: window.contentItem
         anchors.horizontalCenter: parent.horizontalCenter
@@ -708,9 +758,10 @@ ApplicationWindow {
                 Layout.fillWidth: true
             }
             AppButton {
-                text: "×"
+                iconSource: "icons/x.png"
                 variant: "ghost"
                 implicitWidth: 34
+                Accessible.name: qsTr("Скрыть ошибку")
                 onClicked: window.dismissedError = appRepository.lastError
             }
         }
@@ -729,6 +780,13 @@ ApplicationWindow {
     onClosing: function(close) {
         if (Qt.platform.os !== "android")
             appRepository.saveWindowSize(window.width, window.height)
+        const canHideToTray = Qt.platform.os !== "android"
+            && typeof trayIconAvailable !== "undefined" && trayIconAvailable
+        if (canHideToTray && appRepository.closeToTray) {
+            close.accepted = false
+            window.hide()
+            return
+        }
         searchView.deactivate()
         Qt.inputMethod.hide()
         appRepository.shutdown()

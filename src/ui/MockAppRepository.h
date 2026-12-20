@@ -33,6 +33,7 @@ public:
     bool setSpaceSyncScope(
         const Id &spaceId, Space::SyncScope syncScope, QString *errorMessage = nullptr) override;
     bool deleteSpace(const Id &spaceId, QString *errorMessage = nullptr) override;
+    bool clearAllData(QString *errorMessage = nullptr) override;
 
     bool createEntry(const Entry &entry, QString *errorMessage = nullptr) override;
     bool setEntryText(const Id &entryId, const QString &text, QString *errorMessage = nullptr) override;

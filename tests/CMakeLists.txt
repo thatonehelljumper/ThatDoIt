@@ -83,7 +83,7 @@ add_executable(thatdoit_ui_interaction_tests
 
 set(interaction_qml_files)
 foreach(qml_file IN ITEMS
-        Main.qml Theme.qml AppButton.qml AppField.qml AppTimeField.qml AppFlickable.qml AppTapHandler.qml AppCheckBox.qml AppSwitch.qml AppComboBox.qml AppScrollBar.qml AppDialog.qml DialogStack.qml
+        Main.qml Theme.qml AppButton.qml AppField.qml AppTimeField.qml AppFlickable.qml AppTapHandler.qml AppCheckBox.qml AppCheckMark.qml AppSwitch.qml AppComboBox.qml AppScrollBar.qml AppDialog.qml DialogStack.qml
         NavigationPane.qml EntryRow.qml AttachmentList.qml
         SwipeDrawer.qml
         DayView.qml HistoryPanel.qml HomeView.qml PlannerView.qml TaskPanel.qml

@@ -6,10 +6,13 @@
 #include "platform/SystemBars.h"
 
 #include <QGuiApplication>
+#include <QJSValue>
 #include <QPointingDevice>
 #include <QScreen>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
 #include <QQmlContext>
+#include <QQmlPropertyMap>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -19,6 +22,7 @@
 #include <QtMath>
 #include <QtTest>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 
@@ -121,7 +125,7 @@ class UiInteractionTest final : public QObject
         sequence.commit();
     }
 
-    void loadMain()
+    void loadMain(bool trayAvailable = false)
     {
         m_repository = std::make_unique<MockAppRepository>();
         m_adapter = std::make_unique<RepositoryAdapter>(
@@ -133,6 +137,7 @@ class UiInteractionTest final : public QObject
         QGuiApplication::instance()->installEventFilter(m_inputFocusFilter.get());
         m_engine = std::make_unique<QQmlApplicationEngine>();
         m_engine->rootContext()->setContextProperty(QStringLiteral("appRepository"), m_adapter.get());
+        m_engine->rootContext()->setContextProperty(QStringLiteral("trayIconAvailable"), trayAvailable);
         m_engine->rootContext()->setContextProperty(QStringLiteral("systemBars"), m_systemBars.get());
         m_engine->rootContext()->setContextProperty(QStringLiteral("androidGestures"), m_androidGestures.get());
         m_engine->rootContext()->setContextProperty(QStringLiteral("networkInfo"), m_networkInfo.get());
@@ -248,6 +253,19 @@ ApplicationWindow {
         m_adapter.reset();
         m_repository.reset();
         QCoreApplication::processEvents();
+    }
+
+    static QQuickItem *findVisualChild(QQuickItem *item, const QString &objectName)
+    {
+        if (!item)
+            return nullptr;
+        if (item->objectName() == objectName)
+            return item;
+        for (QQuickItem *child : item->childItems()) {
+            if (auto *found = findVisualChild(child, objectName))
+                return found;
+        }
+        return nullptr;
     }
 
     static bool sceneContainsText(QQuickItem *item, const QString &needle)
@@ -1652,6 +1670,180 @@ ApplicationWindow {
         QVERIFY(qAbs(leftInset - contentLeftInset) <= 1.0);
         QVERIFY2(headerContentGap >= 12.0 && headerContentGap <= 22.0,
             qPrintable(QStringLiteral("headerContentGap=%1 topGap=%2").arg(headerContentGap).arg(topGap)));
+    }
+
+    void pairingRequestCardUsesAccentSurface()
+    {
+        QQmlApplicationEngine engine;
+        QQmlPropertyMap repository;
+        repository.insert("networkRunning", false);
+        repository.insert("synchronizing", false);
+        repository.insert("syncStatus", QStringLiteral("Локальный режим"));
+        repository.insert("pairingCode", QString());
+        repository.insert("discoveredDevices", QVariantList());
+        repository.insert("devices", QVariantList());
+        repository.insert("diarySnapshotOffer", QVariantMap());
+        repository.insert("pairingRequests", QVariantList{QVariantMap{
+            {QStringLiteral("id"), QStringLiteral("peer")},
+            {QStringLiteral("name"), QStringLiteral("Телефон")},
+            {QStringLiteral("address"), QStringLiteral("192.168.1.2")},
+            {QStringLiteral("requestedAt"), QStringLiteral("20 дек. 2026, 16:58")},
+        }});
+        engine.rootContext()->setContextProperty(QStringLiteral("appRepository"), &repository);
+
+        auto *theme = engine.singletonInstance<QObject *>(QStringLiteral("ThatDoIt"), QStringLiteral("Theme"));
+        QVERIFY(theme != nullptr);
+        theme->setProperty("dark", true);
+        theme->setProperty("accentColor", QColor(QStringLiteral("#ffffff")));
+
+        QQmlComponent component(&engine, QUrl(QStringLiteral("qrc:/qt/qml/ThatDoIt/DevicesView.qml")));
+        std::unique_ptr<QQuickItem> view(qobject_cast<QQuickItem *>(component.create()));
+        QVERIFY(view != nullptr);
+        view->setWidth(500);
+        view->setHeight(650);
+        QTest::qWait(20);
+
+        auto *card = findVisualChild(view.get(), QStringLiteral("pairingRequestCard"));
+        QVERIFY(card != nullptr);
+        QCOMPARE(card->property("color").value<QColor>(), theme->property("accentSoft").value<QColor>());
+    }
+
+    void accentSwatchesFitOneSymmetricPhoneRow()
+    {
+        loadMain();
+        m_window->resize(360, 650);
+        m_window->setProperty("currentPage", QStringLiteral("settings"));
+        QTest::qWait(50);
+
+        auto *row = m_window->findChild<QQuickItem *>(QStringLiteral("accentSwatchRow"));
+        QVERIFY(row != nullptr);
+        const QJSValue swatchesValue = row->property("swatches").value<QJSValue>();
+        QVERIFY(swatchesValue.isArray());
+        QCOMPARE(swatchesValue.property(QStringLiteral("length")).toInt(), m_adapter->accentPresets().size());
+        QList<QQuickItem *> swatches;
+        for (int index = 0; index < m_adapter->accentPresets().size(); ++index) {
+            auto *swatch = qobject_cast<QQuickItem *>(swatchesValue.property(index).toQObject());
+            QVERIFY(swatch != nullptr);
+            swatches.push_back(swatch);
+        }
+        std::sort(swatches.begin(), swatches.end(), [](const QQuickItem *first, const QQuickItem *second) {
+            return first->x() < second->x();
+        });
+
+        const qreal width = swatches.constFirst()->width();
+        const qreal y = swatches.constFirst()->y();
+        const qreal gap = swatches.at(1)->x() - swatches.constFirst()->x() - width;
+        QVERIFY(width > 0);
+        for (int index = 0; index < swatches.size(); ++index) {
+            const QQuickItem *swatch = swatches.at(index);
+            QVERIFY(swatch->isVisible());
+            QVERIFY2(qAbs(swatch->width() - width) < 1.02,
+                qPrintable(QStringLiteral("index=%1 width=%2 expected=%3")
+                    .arg(index).arg(swatch->width()).arg(width)));
+            QVERIFY(qAbs(swatch->y() - y) < 0.02);
+            QVERIFY(swatch->x() >= 0);
+            QVERIFY(swatch->x() + swatch->width() <= row->width() + 0.02);
+            if (index > 0) {
+                const QQuickItem *previous = swatches.at(index - 1);
+                const qreal currentGap = swatch->x() - previous->x() - previous->width();
+                QVERIFY(qAbs(currentGap - gap) < 1.02);
+            }
+        }
+        QVERIFY(qAbs(swatches.constLast()->x() + swatches.constLast()->width() - row->width()) < 0.02);
+
+        m_adapter->setThemeMode(QStringLiteral("dark"));
+        QQuickItem *lastSwatch = swatches.constLast();
+        QCOMPARE(lastSwatch->property("swatchColor").value<QColor>(), QColor(QStringLiteral("#ffffff")));
+        QCOMPARE(lastSwatch->property("swatchName").toString(), QStringLiteral("Белый"));
+        m_adapter->setThemeMode(QStringLiteral("light"));
+        QCOMPARE(lastSwatch->property("swatchColor").value<QColor>(), QColor(QStringLiteral("#000000")));
+        QCOMPARE(lastSwatch->property("swatchName").toString(), QStringLiteral("Чёрный"));
+        QVERIFY(!m_adapter->effectiveDark());
+        QVERIFY(lastSwatch->findChild<QQuickItem *>(QStringLiteral("swatchCheckMark")) != nullptr);
+        const auto checkMark = lastSwatch->findChild<QQuickItem *>(QStringLiteral("swatchCheckMark"));
+        QVERIFY(!checkMark->isVisible());
+
+        m_adapter->setAccentColor(QStringLiteral("#000000"));
+        QVERIFY(checkMark->isVisible());
+        QCOMPARE(checkMark->property("color").value<QColor>(), QColor(QStringLiteral("#ffffff")));
+        QVERIFY(!m_adapter->effectiveDark());
+        m_adapter->setThemeMode(QStringLiteral("dark"));
+        QCOMPARE(m_adapter->accentColor(), QStringLiteral("#ffffff"));
+        QCOMPARE(lastSwatch->property("swatchColor").value<QColor>(), QColor(QStringLiteral("#ffffff")));
+        QCOMPARE(checkMark->property("color").value<QColor>(), QColor(QStringLiteral("#14171d")));
+        auto *theme = m_engine->singletonInstance<QObject *>(QStringLiteral("ThatDoIt"), QStringLiteral("Theme"));
+        QVERIFY(theme != nullptr);
+        QVERIFY(theme->property("dark").toBool());
+    }
+
+    void traySettingHidesWindowAndCloseCanBeIntercepted()
+    {
+        loadMain(true);
+        m_window->setProperty("currentPage", QStringLiteral("settings"));
+        QTest::qWait(50);
+        auto *hideButton = m_window->findChild<QQuickItem *>(QStringLiteral("hideToTrayButton"));
+        auto *closeSwitch = m_window->findChild<QQuickItem *>(QStringLiteral("closeToTraySwitch"));
+        QVERIFY(hideButton && closeSwitch);
+        QVERIFY(hideButton->property("enabled").toBool());
+        QVERIFY(!closeSwitch->property("checked").toBool());
+        auto *showCompletedText = findTextItem(m_window->contentItem(), QStringLiteral("Показывать выполненные"));
+        auto *appearanceHeader = findTextItem(m_window->contentItem(), QStringLiteral("Оформление"));
+        QVERIFY(showCompletedText && appearanceHeader);
+        QVERIFY(sceneRectOf(hideButton).top() > sceneRectOf(showCompletedText).top());
+        QVERIFY(sceneRectOf(hideButton).bottom() < sceneRectOf(appearanceHeader).top());
+
+        QVERIFY(QMetaObject::invokeMethod(hideButton, "clicked", Qt::DirectConnection));
+        QTRY_VERIFY(!m_window->isVisible());
+        m_window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(m_window));
+
+        m_adapter->setCloseToTray(true);
+        QTRY_VERIFY(closeSwitch->property("checked").toBool());
+        m_window->close();
+        QTRY_VERIFY(!m_window->isVisible());
+        m_window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(m_window));
+        QVERIFY(m_adapter->closeToTray());
+    }
+
+    void deleteAllDataRequiresConfirmationAndResetsViews()
+    {
+        loadMain();
+        m_window->setProperty("currentPage", QStringLiteral("settings"));
+        QTest::qWait(50);
+        auto *deleteButton = m_window->findChild<QQuickItem *>(QStringLiteral("deleteAllDataButton"));
+        auto *dialog = m_window->findChild<QObject *>(QStringLiteral("deleteAllDataDialog"));
+        auto *confirmButton = m_window->findChild<QQuickItem *>(QStringLiteral("confirmDeleteAllDataButton"));
+        QVERIFY(deleteButton && dialog && confirmButton);
+        QCOMPARE(deleteButton->property("variant").toString(), QStringLiteral("danger"));
+        QCOMPARE(confirmButton->property("variant").toString(), QStringLiteral("danger"));
+        auto *dataHeader = findTextItem(m_window->contentItem(), QStringLiteral("Данные"));
+        auto *aboutText = findTextItem(m_window->contentItem(), QStringLiteral("ThatDoIt test"));
+        auto *deletionWarning = findTextItemPrefix(m_window->contentItem(),
+            QStringLiteral("Удаление затрагивает только это устройство."));
+        QVERIFY(dataHeader && aboutText && deletionWarning);
+        QVERIFY(sceneRectOf(dataHeader).bottom() <= sceneRectOf(aboutText).top());
+        QVERIFY(sceneRectOf(aboutText).bottom() <= sceneRectOf(deletionWarning).top());
+        QVERIFY(sceneRectOf(deletionWarning).bottom() <= sceneRectOf(deleteButton).top());
+        QVERIFY(m_adapter->spaces().size() > 1);
+        const int entryCount = m_adapter->search(QStringLiteral("макет")).size();
+        QVERIFY(entryCount > 0);
+
+        QVERIFY(QMetaObject::invokeMethod(deleteButton, "clicked", Qt::DirectConnection));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY(QMetaObject::invokeMethod(dialog, "close", Qt::DirectConnection));
+        QTRY_VERIFY(!dialog->property("opened").toBool());
+        QCOMPARE(m_adapter->search(QStringLiteral("макет")).size(), entryCount);
+        QVERIFY(m_adapter->spaces().size() > 1);
+
+        QVERIFY(QMetaObject::invokeMethod(deleteButton, "clicked", Qt::DirectConnection));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY(QMetaObject::invokeMethod(dialog, "accept", Qt::DirectConnection));
+        QTRY_COMPARE(m_adapter->spaces().size(), 1);
+        QCOMPARE(m_adapter->diarySpaceId(), MockAppRepository::builtInDiaryId());
+        QVERIFY(m_adapter->search(QStringLiteral("макет")).isEmpty());
+        QCOMPARE(m_window->property("currentPage").toString(), QStringLiteral("home"));
+        QCOMPARE(m_window->property("selectedSpaceId").toString(), MockAppRepository::builtInDiaryId());
     }
 
     void homeSummaryCardAndPaletteContrast()

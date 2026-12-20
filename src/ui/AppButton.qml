@@ -7,6 +7,9 @@ Button {
     property string variant: "secondary"
     property bool selected: false
     property bool alignLeft: false
+    // Пиктограмма вместо текста (путь к ресурсу, например "icons/x.png").
+    property string iconSource: ""
+    property real iconSize: 18
     readonly property bool pointerHovered: pointerHover.hovered
     // Акцентная обводка: выбранный пункт и явный фокус с клавиатуры.
     // На десктопе также наведение мыши; на сенсорном экране касание
@@ -42,20 +45,37 @@ Button {
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
     }
 
-    contentItem: Text {
-        text: control.text
-        color: !control.enabled ? Theme.textFaint
-            : control.variant === "primary" ? Theme.accentForeground
-            : control.variant === "danger" ? Theme.dangerForeground : Theme.text
-        font.family: control.font.family
-        font.pixelSize: control.font.pixelSize
-        font.weight: control.variant === "primary" ? Font.DemiBold : Font.Medium
-        font.italic: control.font.italic
-        font.underline: control.font.underline
-        font.strikeout: control.font.strikeout
-        horizontalAlignment: control.alignLeft ? Text.AlignLeft : Text.AlignHCenter
-        verticalAlignment: Text.AlignVCenter
-        elide: Text.ElideRight
+    contentItem: Item {
+        implicitWidth: control.iconSource.length > 0 ? control.iconSize : label.implicitWidth
+        implicitHeight: control.iconSource.length > 0 ? control.iconSize : label.implicitHeight
+
+        Image {
+            anchors.centerIn: parent
+            visible: control.iconSource.length > 0
+            source: control.iconSource
+            width: control.iconSize
+            height: control.iconSize
+            sourceSize: Qt.size(control.iconSize * 2, control.iconSize * 2)
+            fillMode: Image.PreserveAspectFit
+        }
+
+        Text {
+            id: label
+            visible: control.iconSource.length === 0
+            text: control.text
+            color: !control.enabled ? Theme.textFaint
+                : control.variant === "primary" ? Theme.accentForeground
+                : control.variant === "danger" ? Theme.dangerForeground : Theme.text
+            font.family: control.font.family
+            font.pixelSize: control.font.pixelSize
+            font.weight: control.variant === "primary" ? Font.DemiBold : Font.Medium
+            font.italic: control.font.italic
+            font.underline: control.font.underline
+            font.strikeout: control.font.strikeout
+            horizontalAlignment: control.alignLeft ? Text.AlignLeft : Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
     }
 
     background: Rectangle {

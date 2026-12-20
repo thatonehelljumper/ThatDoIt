@@ -34,18 +34,31 @@ qt_add_executable(ThatDoIt
     src/app/main.cpp
 )
 
+if(WIN32)
+    target_sources(ThatDoIt PRIVATE src/app/ThatDoIt.rc)
+endif()
+
 if(ANDROID)
     add_android_openssl_libraries(ThatDoIt)
 endif()
 
 foreach(qml_file IN ITEMS
-        Main.qml Theme.qml AppButton.qml AppField.qml AppTimeField.qml AppFlickable.qml AppTapHandler.qml AppCheckBox.qml AppSwitch.qml AppComboBox.qml AppScrollBar.qml AppDialog.qml DialogStack.qml
+        Main.qml Theme.qml AppButton.qml AppField.qml AppTimeField.qml AppFlickable.qml AppTapHandler.qml AppCheckBox.qml AppCheckMark.qml AppSwitch.qml AppComboBox.qml AppScrollBar.qml AppDialog.qml DialogStack.qml
         SwipeDrawer.qml NavigationPane.qml EntryRow.qml AttachmentList.qml
         DayView.qml HistoryPanel.qml HomeView.qml PlannerView.qml TaskPanel.qml
         SearchView.qml NotificationsView.qml ConflictView.qml DevicesView.qml SettingsView.qml)
     set_source_files_properties("src/ui/${qml_file}" PROPERTIES QT_RESOURCE_ALIAS "${qml_file}")
 endforeach()
 set_source_files_properties(src/ui/Theme.qml src/ui/DialogStack.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+
+# Пиктограммы интерфейса и иконка приложения доступны в QML как "icons/<имя>.png".
+set(thatdoit_icon_files atom edit menu plus x)
+foreach(icon_file IN LISTS thatdoit_icon_files)
+    set_source_files_properties("assets/ui/${icon_file}.png"
+        PROPERTIES QT_RESOURCE_ALIAS "icons/${icon_file}.png")
+endforeach()
+set_source_files_properties(assets/icon/thatdoit_icon.png
+    PROPERTIES QT_RESOURCE_ALIAS "icons/app.png")
 
 qt_add_qml_module(ThatDoIt
     URI ThatDoIt
@@ -59,6 +72,7 @@ qt_add_qml_module(ThatDoIt
         src/ui/AppFlickable.qml
         src/ui/AppTapHandler.qml
         src/ui/AppCheckBox.qml
+        src/ui/AppCheckMark.qml
         src/ui/AppSwitch.qml
         src/ui/AppComboBox.qml
         src/ui/AppScrollBar.qml
@@ -78,6 +92,13 @@ qt_add_qml_module(ThatDoIt
         src/ui/ConflictView.qml
         src/ui/DevicesView.qml
         src/ui/SettingsView.qml
+    RESOURCES
+        assets/ui/atom.png
+        assets/ui/edit.png
+        assets/ui/menu.png
+        assets/ui/plus.png
+        assets/ui/x.png
+        assets/icon/thatdoit_icon.png
 )
 
 target_compile_definitions(ThatDoIt PRIVATE

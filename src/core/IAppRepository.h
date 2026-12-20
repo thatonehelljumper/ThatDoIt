@@ -38,6 +38,7 @@ public:
         const Id &spaceId, Space::SyncScope syncScope, QString *errorMessage = nullptr) = 0;
     // Explicit category deletion writes a tombstone; the built-in diary cannot be deleted.
     virtual bool deleteSpace(const Id &spaceId, QString *errorMessage = nullptr) = 0;
+    virtual bool clearAllData(QString *errorMessage = nullptr) = 0;
 
     virtual bool createEntry(const Entry &entry, QString *errorMessage = nullptr) = 0;
     virtual bool setEntryText(const Id &entryId, const QString &text, QString *errorMessage = nullptr) = 0;

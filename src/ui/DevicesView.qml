@@ -140,11 +140,12 @@ Item {
                 Repeater {
                     model: appRepository.pairingRequests
                     delegate: Rectangle {
+                        objectName: "pairingRequestCard"
                         required property var modelData
                         Layout.fillWidth: true
                         implicitHeight: requestLayout.implicitHeight + 28
                         radius: Theme.radius
-                        color: Theme.accentTextSoft
+                        color: Theme.accentSoft
                         border.color: Theme.accent
                         ColumnLayout {
                             id: requestLayout

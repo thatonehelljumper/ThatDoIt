@@ -6,6 +6,8 @@
 #include "sync/SyncProtocol.h"
 
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -1021,6 +1023,49 @@ bool SqliteRepository::deleteSpace(const Id &spaceId, QString *errorMessage)
     }
     emit spacesChanged();
     emit entriesChanged(spaceId, QDate());
+    return accept(errorMessage);
+}
+
+bool SqliteRepository::clearAllData(QString *errorMessage)
+{
+    if (!isOpen())
+        return reject(errorMessage, QStringLiteral("Repository is not open."));
+
+    m_open = false;
+    m_attachmentStore.reset();
+    m_db.close();
+    m_db = QSqlDatabase();
+    QSqlDatabase::removeDatabase(m_connectionName);
+    m_connectionName.clear();
+    m_deviceId.clear();
+    m_authorId.clear();
+    m_schemaVersion = 0;
+
+    const QDir directory(m_paths->dataDirectory());
+    const QStringList files = {
+        m_databasePath,
+        m_databasePath + QStringLiteral("-wal"),
+        m_databasePath + QStringLiteral("-shm"),
+        directory.filePath(QStringLiteral("device-sync.key")),
+    };
+    for (const QString &path : files) {
+        if (!QFileInfo::exists(path) || QFile::remove(path))
+            continue;
+        open();
+        return reject(errorMessage, QStringLiteral("Cannot delete application data file: %1").arg(path));
+    }
+    for (const QString &name : {QStringLiteral("blobs"), QStringLiteral("blob-tmp")}) {
+        QDir dataDirectory(directory.filePath(name));
+        if (!dataDirectory.exists() || dataDirectory.removeRecursively())
+            continue;
+        open();
+        return reject(errorMessage, QStringLiteral("Cannot delete attachment directory: %1").arg(dataDirectory.path()));
+    }
+
+    if (!open(errorMessage))
+        return false;
+    emit spacesChanged();
+    emit entriesChanged(builtInDiaryId(), QDate());
     return accept(errorMessage);
 }
 

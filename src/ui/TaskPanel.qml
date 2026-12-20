@@ -235,7 +235,7 @@ Item {
                     Layout.fillWidth: true
                 }
                 AppButton {
-                    text: "+"
+                    iconSource: "icons/plus.png"
                     variant: "ghost"
                     Accessible.name: qsTr("Добавить подзадачу")
                     onClicked: appRepository.createEntry(root.itemData.spaceId, root.itemData.date,

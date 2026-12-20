@@ -705,6 +705,9 @@ private slots:
         QCOMPARE(adapter.accentColor(), QStringLiteral("#4b3f8f"));
         const QVariantList presets = adapter.accentPresets();
         QVERIFY(presets.size() >= 5 && presets.size() <= 8);
+        QCOMPARE(presets.size(), 8);
+        QCOMPARE(presets.constLast().toMap().value(QStringLiteral("id")).toString(), QStringLiteral("monochrome"));
+        QCOMPARE(presets.constLast().toMap().value(QStringLiteral("color")).toString(), QStringLiteral("#ffffff"));
         const auto luminance = [](const QColor &color) {
             const auto channel = [](qreal value) {
                 return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
@@ -717,9 +720,12 @@ private slots:
             QVERIFY(!preset.value(QStringLiteral("name")).toString().isEmpty());
             const QString color = preset.value(QStringLiteral("color")).toString();
             QVERIFY(QRegularExpression(QStringLiteral("^#[0-9a-f]{6}$")).match(color).hasMatch());
-            const qreal contrastWithWhite = 1.05 / (luminance(QColor(color)) + 0.05);
-            QVERIFY2(contrastWithWhite >= 4.5,
-                qPrintable(QStringLiteral("Preset %1 contrast with white is %2").arg(color).arg(contrastWithWhite)));
+            const qreal luminanceValue = luminance(QColor(color));
+            const qreal contrastWithForeground = color == QStringLiteral("#ffffff")
+                ? (luminanceValue + 0.05) / 0.05
+                : 1.05 / (luminanceValue + 0.05);
+            QVERIFY2(contrastWithForeground >= 4.5,
+                qPrintable(QStringLiteral("Preset %1 foreground contrast is %2").arg(color).arg(contrastWithForeground)));
         }
     }
 
@@ -741,6 +747,87 @@ private slots:
         QCOMPARE(adapter.formatDateLong(QStringLiteral("not-a-date")), QStringLiteral("not-a-date"));
 
         QLocale::setDefault(previousDefault);
+    }
+
+    void traySettingPersistsAcrossRestarts()
+    {
+        MockAppRepository repository;
+        {
+            RepositoryAdapter adapter(&repository, QStringLiteral("test"));
+            QVERIFY(!adapter.closeToTray());
+            QSignalSpy settingsSpy(&adapter, &RepositoryAdapter::settingsChanged);
+            adapter.setCloseToTray(true);
+            QVERIFY(adapter.closeToTray());
+            QCOMPARE(settingsSpy.size(), 1);
+            QSettings settings;
+            QVERIFY(settings.value(QStringLiteral("window/close_to_tray")).toBool());
+        }
+        {
+            RepositoryAdapter restored(&repository, QStringLiteral("test"));
+            QVERIFY(restored.closeToTray());
+            restored.setCloseToTray(false);
+            QVERIFY(!restored.closeToTray());
+        }
+    }
+
+    void clearAllDataDeletesStorageAndPreservesPreferences()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString dataPath = QDir(directory.path()).filePath(QStringLiteral("data"));
+        const QString sourcePath = QDir(directory.path()).filePath(QStringLiteral("photo.png"));
+        {
+            QFile source(sourcePath);
+            QVERIFY(source.open(QIODevice::WriteOnly));
+            const QByteArray bytes = QByteArray::fromBase64(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+            QCOMPARE(source.write(bytes), bytes.size());
+        }
+
+        QString error;
+        SqliteRepository repository(std::make_unique<TemporaryPaths>(dataPath));
+        QVERIFY2(repository.open(&error), qPrintable(error));
+        RepositoryAdapter adapter(&repository, QStringLiteral("test"));
+        const Id oldDeviceId = repository.deviceId();
+        const Id oldAuthorId = repository.authorId();
+        adapter.setProfileName(QStringLiteral("Сохранённый профиль"));
+        adapter.setCloseToTray(true);
+        const QString categoryId = adapter.createSpace(QStringLiteral("Удаляемая категория"));
+        const QString taskId = adapter.createEntry(categoryId, QDate::currentDate().toString(Qt::ISODate), true,
+            QStringLiteral("Удаляемая задача"));
+        QVERIFY(!categoryId.isEmpty() && !taskId.isEmpty());
+        QVERIFY2(adapter.addImageAttachment(taskId, QUrl::fromLocalFile(sourcePath)), qPrintable(adapter.lastError()));
+        const QString blobPath = adapter.attachments(taskId).first().toMap()
+            .value(QStringLiteral("url")).toUrl().toLocalFile();
+        QVERIFY(QFileInfo::exists(blobPath));
+        const QString keyPath = QDir(dataPath).filePath(QStringLiteral("device-sync.key"));
+        {
+            QFile keyFile(keyPath);
+            QVERIFY(keyFile.open(QIODevice::WriteOnly));
+            QVERIFY(keyFile.write("test") > 0);
+        }
+
+        QVERIFY2(adapter.clearAllData(), qPrintable(adapter.lastError()));
+        QCOMPARE(adapter.spaces().size(), 1);
+        QCOMPARE(adapter.diarySpaceId(), SqliteRepository::builtInDiaryId());
+        QVERIFY(adapter.entry(taskId).isEmpty());
+        QVERIFY(adapter.spaceName(categoryId).isEmpty());
+        QVERIFY(adapter.search(QStringLiteral("Удаляемая")).isEmpty());
+        QVERIFY(adapter.attachments(taskId).isEmpty());
+        QVERIFY(!QFileInfo::exists(blobPath));
+        QVERIFY(!QFileInfo::exists(keyPath));
+        QVERIFY(repository.isOpen());
+        QVERIFY(repository.deviceId() != oldDeviceId);
+        QVERIFY(repository.authorId() != oldAuthorId);
+        QCOMPARE(adapter.profileName(), QStringLiteral("Сохранённый профиль"));
+        QVERIFY(adapter.closeToTray());
+
+        const QString newEntryId = adapter.createEntry(adapter.diarySpaceId(),
+            QDate::currentDate().toString(Qt::ISODate), false, QStringLiteral("После очистки"));
+        QVERIFY(!newEntryId.isEmpty());
+        QVERIFY(adapter.deleteEntry(newEntryId));
+        QVERIFY(adapter.clearAllData());
+        QVERIFY(adapter.entry(newEntryId).isEmpty());
     }
 
     void appearanceSettingsPersistAcrossRestarts()
@@ -787,6 +874,21 @@ private slots:
         RepositoryAdapter adapter(&repository, QStringLiteral("test"));
         QCOMPARE(adapter.themeMode(), QStringLiteral("system"));
         QCOMPARE(adapter.accentColor(), QStringLiteral("#4b3f8f"));
+
+        settings.setValue(QStringLiteral("appearance/theme_mode"), QStringLiteral("dark"));
+        settings.setValue(QStringLiteral("appearance/accent_color"), QStringLiteral("#ffffff"));
+        settings.sync();
+        RepositoryAdapter restoredMonochrome(&repository, QStringLiteral("test"));
+        QCOMPARE(restoredMonochrome.accentColor(), QStringLiteral("#ffffff"));
+        restoredMonochrome.setThemeMode(QStringLiteral("light"));
+        QCOMPARE(restoredMonochrome.accentColor(), QStringLiteral("#000000"));
+        QCOMPARE(settings.value(QStringLiteral("appearance/accent_color")).toString(), QStringLiteral("#000000"));
+        restoredMonochrome.setThemeMode(QStringLiteral("dark"));
+        QCOMPARE(restoredMonochrome.accentColor(), QStringLiteral("#ffffff"));
+
+        adapter.setThemeMode(QStringLiteral("dark"));
+        adapter.setAccentColor(QStringLiteral("#ffffff"));
+        QCOMPARE(adapter.accentColor(), QStringLiteral("#ffffff"));
 
         adapter.setThemeMode(QStringLiteral("dark"));
         adapter.setThemeMode(QStringLiteral("invalid"));

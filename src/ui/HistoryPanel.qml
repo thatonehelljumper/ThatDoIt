@@ -34,9 +34,10 @@ Rectangle {
             }
             AppButton {
                 visible: root.closeVisible
-                text: "×"
+                iconSource: "icons/x.png"
                 variant: "ghost"
                 implicitWidth: 36
+                Accessible.name: qsTr("Закрыть историю")
                 onClicked: root.closeRequested()
             }
         }

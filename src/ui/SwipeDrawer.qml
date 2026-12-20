@@ -222,7 +222,7 @@ Item {
                 }
                 AppButton {
                     objectName: "swipeDrawerCloseButton"
-                    text: "×"
+                    iconSource: "icons/x.png"
                     variant: "ghost"
                     implicitWidth: 38
                     Accessible.name: qsTr("Закрыть панель")

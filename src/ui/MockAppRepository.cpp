@@ -262,6 +262,18 @@ bool MockAppRepository::deleteSpace(const Id &spaceId, QString *errorMessage)
     return accept(errorMessage);
 }
 
+bool MockAppRepository::clearAllData(QString *errorMessage)
+{
+    m_entries.clear();
+    m_deleted.clear();
+    m_spaces.erase(std::remove_if(m_spaces.begin(), m_spaces.end(), [](const Space &space) {
+        return space.kind != Space::Kind::Diary;
+    }), m_spaces.end());
+    emit spacesChanged();
+    emit entriesChanged(builtInDiaryId(), QDate());
+    return accept(errorMessage);
+}
+
 bool MockAppRepository::createEntry(const Entry &requestedEntry, QString *errorMessage)
 {
     Entry newEntry = requestedEntry;

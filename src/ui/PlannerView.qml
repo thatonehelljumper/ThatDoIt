@@ -246,9 +246,22 @@ Item {
                     RowLayout {
                         anchors.fill: parent
                         anchors.margins: 10
-                        Text {
-                            text: modelData.completed ? "✓" : "○"
-                            color: modelData.completed ? Theme.success : Theme.textMuted
+                        Item {
+                            width: 20
+                            height: 20
+                            AppCheckMark {
+                                anchors.centerIn: parent
+                                visible: modelData.completed
+                                width: 16
+                                height: 16
+                                color: Theme.success
+                            }
+                            Text {
+                                anchors.centerIn: parent
+                                visible: !modelData.completed
+                                text: "○"
+                                color: Theme.textMuted
+                            }
                         }
                         Text {
                             text: modelData.text

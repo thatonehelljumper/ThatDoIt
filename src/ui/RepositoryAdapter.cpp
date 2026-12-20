@@ -130,6 +130,7 @@ RepositoryAdapter::RepositoryAdapter(
         m_deviceName = storedDeviceName;
     }
     m_showCompleted = settings.value(QStringLiteral("view/show_completed"), false).toBool();
+    m_closeToTray = settings.value(QStringLiteral("window/close_to_tray"), false).toBool();
     const QString storedThemeMode = settings.value(QStringLiteral("appearance/theme_mode"), m_themeMode).toString();
     if (isValidThemeMode(storedThemeMode))
         m_themeMode = storedThemeMode;
@@ -207,6 +208,8 @@ QVariantList RepositoryAdapter::accentPresets() const
             {QStringLiteral("name"), tr("Красный")}, {QStringLiteral("color"), QStringLiteral("#a81e2d")}},
         QVariantMap{{QStringLiteral("id"), QStringLiteral("magenta")},
             {QStringLiteral("name"), tr("Пурпурный")}, {QStringLiteral("color"), QStringLiteral("#7d3868")}},
+        QVariantMap{{QStringLiteral("id"), QStringLiteral("monochrome")},
+            {QStringLiteral("name"), tr("Белый")}, {QStringLiteral("color"), QStringLiteral("#ffffff")}},
     };
 }
 
@@ -463,6 +466,17 @@ void RepositoryAdapter::setShowCompleted(bool value)
     emit settingsChanged();
 }
 
+void RepositoryAdapter::setCloseToTray(bool value)
+{
+    if (m_closeToTray == value)
+        return;
+    m_closeToTray = value;
+    QSettings settings;
+    settings.setValue(QStringLiteral("window/close_to_tray"), m_closeToTray);
+    settings.sync();
+    emit settingsChanged();
+}
+
 void RepositoryAdapter::setThemeMode(const QString &value)
 {
     const QString normalized = value.trimmed().toLower();
@@ -479,7 +493,9 @@ void RepositoryAdapter::setThemeMode(const QString &value)
 
 void RepositoryAdapter::setAccentColor(const QString &value)
 {
-    const QString normalized = normalizeAccentColor(value);
+    QString normalized = normalizeAccentColor(value);
+    if (normalized == QStringLiteral("#ffffff") || normalized == QStringLiteral("#000000"))
+        normalized = m_effectiveDark ? QStringLiteral("#ffffff") : QStringLiteral("#000000");
     if (normalized.isEmpty() || m_accentColor == normalized)
         return;
     m_accentColor = normalized;
@@ -620,6 +636,48 @@ bool RepositoryAdapter::deleteSpace(const QString &spaceId)
 {
     QString error;
     return apply(m_repository->deleteSpace(spaceId, &error), error);
+}
+
+bool RepositoryAdapter::clearAllData()
+{
+    if (m_shuttingDown)
+        return apply(false, QStringLiteral("Приложение завершает работу."));
+
+    const bool restartNetwork = m_networkRequested && m_syncNode;
+    m_autoSyncTimer.stop();
+    m_activeSyncTimer.stop();
+    if (m_syncNode)
+        m_syncNode->stop();
+    m_activeSynchronizations.clear();
+    m_pairingCode.clear();
+    m_diarySnapshotOffer.clear();
+
+    QString error;
+    const bool success = m_repository->clearAllData(&error);
+    if (success) {
+        if (m_sqliteRepository) {
+            m_currentDevice.id = m_sqliteRepository->deviceId();
+            m_currentDevice.ownerId = m_sqliteRepository->authorId();
+        }
+        m_notifications.clear();
+        m_readConflictIds.clear();
+        m_unresolvedConflictIds.clear();
+        m_knownPairingRequests.clear();
+        m_revokedDuringSync.clear();
+        QSettings settings;
+        settings.remove(QStringLiteral("notifications/read_conflicts"));
+        settings.sync();
+        bumpRevision();
+    }
+
+    emit syncStateChanged();
+    emit diarySnapshotOfferChanged();
+    if (restartNetwork) {
+        startNetwork();
+        if (m_automaticSyncEnabled)
+            m_activeSyncTimer.start();
+    }
+    return apply(success, error);
 }
 
 QString RepositoryAdapter::createEntry(
@@ -1399,6 +1457,15 @@ bool RepositoryAdapter::updateEffectiveDark()
     const Qt::ColorScheme scheme = querySystemColorScheme();
     const bool dark = m_themeMode == QLatin1String("dark")
         || (m_themeMode == QLatin1String("system") && scheme == Qt::ColorScheme::Dark);
+    if (m_accentColor == QStringLiteral("#ffffff") || m_accentColor == QStringLiteral("#000000")) {
+        const QString replacement = dark ? QStringLiteral("#ffffff") : QStringLiteral("#000000");
+        if (m_accentColor != replacement) {
+            m_accentColor = replacement;
+            QSettings settings;
+            settings.setValue(QStringLiteral("appearance/accent_color"), m_accentColor);
+            settings.sync();
+        }
+    }
     if (m_effectiveDark == dark)
         return false;
     m_effectiveDark = dark;

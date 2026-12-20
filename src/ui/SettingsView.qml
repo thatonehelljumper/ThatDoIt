@@ -5,6 +5,9 @@ import QtQuick.Layouts
 Item {
     id: root
 
+    signal hideToTrayRequested()
+    signal deleteAllDataRequested()
+
     readonly property int pageMargin: width < 600 ? 16 : 24
     readonly property int cardMargin: width < 380 ? 12 : 16
 
@@ -72,6 +75,34 @@ Item {
                             onClicked: appRepository.showCompleted = checked
                         }
                     }
+                    RowLayout {
+                        visible: Qt.platform.os !== "android"
+                        Layout.fillWidth: true
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Text { text: qsTr("Скрывать в трей при закрытии"); color: Theme.text }
+                            Text {
+                                text: qsTr("Окно будет скрываться вместо выхода. Для полного завершения выберите «Выход» в меню значка в трее.")
+                                color: Theme.textMuted
+                                font.pixelSize: 12
+                                wrapMode: Text.Wrap
+                                Layout.fillWidth: true
+                            }
+                        }
+                        AppSwitch {
+                            objectName: "closeToTraySwitch"
+                            checked: appRepository.closeToTray
+                            onClicked: appRepository.closeToTray = checked
+                        }
+                    }
+                    AppButton {
+                        objectName: "hideToTrayButton"
+                        visible: Qt.platform.os !== "android"
+                        text: qsTr("Скрыть в трей")
+                        enabled: typeof trayIconAvailable !== "undefined" && trayIconAvailable
+                        Layout.fillWidth: true
+                        onClicked: root.hideToTrayRequested()
+                    }
                 }
             }
             Text {
@@ -125,67 +156,76 @@ Item {
                         font.pixelSize: 12
                         Layout.topMargin: 6
                     }
-                    Flow {
-                        id: accentFlow
+                    RowLayout {
+                        id: accentRow
+                        objectName: "accentSwatchRow"
                         Layout.fillWidth: true
-                        spacing: 6
+                        spacing: width < 340 ? 2 : 6
                         property var swatches: []
 
                         Repeater {
                             model: appRepository.accentPresets
                             delegate: Button {
                                 id: swatchButton
+                                objectName: "accentSwatch"
                                 required property var modelData
                                 required property int index
-                                readonly property bool isSelected: appRepository.accentColor.toLowerCase() === modelData.color.toLowerCase()
-                                readonly property color swatchColor: modelData.color
-                                readonly property color swatchForeground: "#ffffff"
+                                readonly property bool isMonochrome: modelData.id === "monochrome"
+                                readonly property color swatchColor: isMonochrome && !appRepository.effectiveDark ? "#000000" : modelData.color
+                                readonly property string swatchName: isMonochrome
+                                    ? (appRepository.effectiveDark ? qsTr("Белый") : qsTr("Чёрный")) : modelData.name
+                                readonly property bool isSelected: appRepository.accentColor.toLowerCase() === swatchColor.toString().toLowerCase()
 
-                                width: 40
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 40
                                 height: 40
                                 padding: 0
                                 hoverEnabled: true
-                                Accessible.name: qsTr("Акцентный цвет: %1").arg(modelData.name)
+                                Accessible.name: qsTr("Акцентный цвет: %1").arg(swatchName)
                                 Accessible.role: Accessible.RadioButton
                                 Accessible.checked: isSelected
-                                ToolTip.text: modelData.name
+                                ToolTip.text: swatchName
                                 ToolTip.visible: hovered
 
-                                onClicked: appRepository.accentColor = modelData.color
-                                Component.onCompleted: accentFlow.swatches.push(swatchButton)
+                                onClicked: appRepository.accentColor = swatchColor
+                                Component.onCompleted: accentRow.swatches.push(swatchButton)
 
                                 Keys.onLeftPressed: function(event) {
-                                    const count = accentFlow.swatches.length
-                                    if (count > 0) accentFlow.swatches[(index - 1 + count) % count].forceActiveFocus()
+                                    const count = accentRow.swatches.length
+                                    if (count > 0) accentRow.swatches[(index - 1 + count) % count].forceActiveFocus()
                                     event.accepted = true
                                 }
                                 Keys.onRightPressed: function(event) {
-                                    const count = accentFlow.swatches.length
-                                    if (count > 0) accentFlow.swatches[(index + 1) % count].forceActiveFocus()
+                                    const count = accentRow.swatches.length
+                                    if (count > 0) accentRow.swatches[(index + 1) % count].forceActiveFocus()
                                     event.accepted = true
                                 }
 
                                 contentItem: Item {
                                     Rectangle {
                                         anchors.centerIn: parent
-                                        width: 32
-                                        height: 32
-                                        radius: 16
+                                        readonly property real diameter: Math.max(0, Math.min(32, swatchButton.width - 4))
+                                        width: diameter
+                                        height: diameter
+                                        radius: diameter / 2
                                         color: swatchButton.swatchColor
-                                        Text {
+                                        AppCheckMark {
+                                            objectName: "swatchCheckMark"
                                             anchors.centerIn: parent
-                                            text: "✓"
                                             visible: swatchButton.isSelected
-                                            color: swatchButton.swatchForeground
-                                            font.pixelSize: 16
-                                            font.bold: true
+                                            width: 16
+                                            height: 16
+                                            color: Theme.onColor(swatchButton.swatchColor)
                                         }
                                     }
                                 }
 
                                 background: Rectangle {
-                                    anchors.fill: parent
-                                    radius: width / 2
+                                    anchors.centerIn: parent
+                                    readonly property real diameter: Math.max(0, Math.min(40, swatchButton.width, swatchButton.height))
+                                    width: diameter
+                                    height: diameter
+                                    radius: diameter / 2
                                     color: swatchButton.hovered && !swatchButton.isSelected ? Theme.surfaceMuted : "transparent"
                                     border.width: swatchButton.activeFocus || swatchButton.isSelected ? 2 : 0
                                     border.color: swatchButton.activeFocus ? Theme.accent : Theme.text
@@ -196,7 +236,7 @@ Item {
                 }
             }
             Text {
-                text: qsTr("О приложении")
+                text: qsTr("Данные")
                 color: Theme.text
                 font.pixelSize: 19
                 font.bold: true
@@ -223,6 +263,20 @@ Item {
                         Layout.fillWidth: true
                     }
                 }
+            }
+            Text {
+                text: qsTr("Удаление затрагивает только это устройство. Записи на других устройствах останутся без изменений.")
+                color: Theme.textMuted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+            AppButton {
+                objectName: "deleteAllDataButton"
+                text: qsTr("Удалить все данные")
+                variant: "danger"
+                Layout.fillWidth: true
+                onClicked: root.deleteAllDataRequested()
             }
         }
     }

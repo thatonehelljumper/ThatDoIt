@@ -27,6 +27,7 @@ class RepositoryAdapter final : public QObject
     Q_PROPERTY(QString profileName READ profileName WRITE setProfileName NOTIFY settingsChanged)
     Q_PROPERTY(QString deviceName READ deviceName WRITE setDeviceName NOTIFY settingsChanged)
     Q_PROPERTY(bool showCompleted READ showCompleted WRITE setShowCompleted NOTIFY settingsChanged)
+    Q_PROPERTY(bool closeToTray READ closeToTray WRITE setCloseToTray NOTIFY settingsChanged)
     Q_PROPERTY(QString themeMode READ themeMode WRITE setThemeMode NOTIFY appearanceChanged)
     Q_PROPERTY(bool effectiveDark READ effectiveDark NOTIFY appearanceChanged)
     Q_PROPERTY(QString systemColorScheme READ systemColorScheme NOTIFY appearanceChanged)
@@ -58,6 +59,7 @@ public:
     [[nodiscard]] QString profileName() const { return m_profileName; }
     [[nodiscard]] QString deviceName() const { return m_deviceName; }
     [[nodiscard]] bool showCompleted() const { return m_showCompleted; }
+    [[nodiscard]] bool closeToTray() const { return m_closeToTray; }
     [[nodiscard]] QString themeMode() const { return m_themeMode; }
     [[nodiscard]] bool effectiveDark() const { return m_effectiveDark; }
     [[nodiscard]] QString systemColorScheme() const;
@@ -80,6 +82,7 @@ public:
     void setProfileName(const QString &value);
     void setDeviceName(const QString &value);
     void setShowCompleted(bool value);
+    void setCloseToTray(bool value);
     void setThemeMode(const QString &value);
     void setAccentColor(const QString &value);
 
@@ -103,6 +106,7 @@ public:
     Q_INVOKABLE bool renameSpace(const QString &spaceId, const QString &name);
     Q_INVOKABLE bool setSpaceSyncScope(const QString &spaceId, bool localOnly);
     Q_INVOKABLE bool deleteSpace(const QString &spaceId);
+    Q_INVOKABLE bool clearAllData();
     Q_INVOKABLE QString createEntry(
         const QString &spaceId,
         const QString &dateIso,
@@ -197,6 +201,7 @@ private:
     QString m_profileName = QStringLiteral("Николай");
     QString m_deviceName;
     bool m_showCompleted = false;
+    bool m_closeToTray = false;
     QString m_themeMode = QStringLiteral("system");
     bool m_effectiveDark = false;
     QString m_accentColor = QStringLiteral("#4b3f8f");

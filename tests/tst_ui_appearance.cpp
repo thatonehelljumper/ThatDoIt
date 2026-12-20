@@ -64,15 +64,32 @@ private slots:
         QVERIFY(adapter.effectiveDark());
 
         adapter.setThemeMode(QStringLiteral("light"));
+        QCOMPARE(adapter.accentColor(), QStringLiteral("#4b3f8f"));
+        QVERIFY(!adapter.effectiveDark());
         styleHints->setColorScheme(Qt::ColorScheme::Dark);
         QTest::qWait(50);
         QVERIFY(!adapter.effectiveDark());
 
+        adapter.setThemeMode(QStringLiteral("dark"));
+        adapter.setAccentColor(QStringLiteral("#ffffff"));
+        QCOMPARE(adapter.accentColor(), QStringLiteral("#ffffff"));
+        adapter.setThemeMode(QStringLiteral("light"));
+        QCOMPARE(adapter.accentColor(), QStringLiteral("#000000"));
+        adapter.setThemeMode(QStringLiteral("dark"));
+        QCOMPARE(adapter.accentColor(), QStringLiteral("#ffffff"));
+
+        adapter.setAccentColor(QStringLiteral("#7d3868"));
+        QVERIFY(adapter.effectiveDark());
+        adapter.setThemeMode(QStringLiteral("light"));
+        QVERIFY(!adapter.effectiveDark());
+        QCOMPARE(adapter.accentColor(), QStringLiteral("#7d3868"));
         adapter.setThemeMode(QStringLiteral("system"));
         QTRY_VERIFY(adapter.effectiveDark());
+        QCOMPARE(adapter.accentColor(), QStringLiteral("#7d3868"));
 
         styleHints->setColorScheme(originalScheme == Qt::ColorScheme::Unknown ? Qt::ColorScheme::Light : originalScheme);
     }
+
 };
 
 QTEST_MAIN(UiAppearanceTest)
