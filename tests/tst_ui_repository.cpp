@@ -139,6 +139,11 @@ class UiRepositoryTest : public QObject
 
     QTemporaryDir m_settingsDirectory;
 
+    static QString testRunKeyPath()
+    {
+        return QStringLiteral("HKEY_CURRENT_USER\\Software\\ThatDoItTests\\AutostartRun");
+    }
+
 private slots:
     void initTestCase()
     {
@@ -147,6 +152,9 @@ private slots:
         QCoreApplication::setApplicationName(QStringLiteral("UiRepository"));
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDirectory.path());
+#if defined(Q_OS_WIN)
+        qputenv("THATDOIT_AUTOSTART_RUN_KEY", testRunKeyPath().toUtf8());
+#endif
     }
 
     void init()
@@ -154,6 +162,11 @@ private slots:
         QSettings settings;
         settings.clear();
         settings.sync();
+#if defined(Q_OS_WIN)
+        QSettings runKey(testRunKeyPath(), QSettings::NativeFormat);
+        runKey.clear();
+        runKey.sync();
+#endif
     }
 
     void pairingCodeFormattingAndNormalization()
@@ -768,6 +781,34 @@ private slots:
             restored.setCloseToTray(false);
             QVERIFY(!restored.closeToTray());
         }
+    }
+
+    void launchAtStartupSettingWritesWindowsRunKey()
+    {
+#if defined(Q_OS_WIN)
+        MockAppRepository repository;
+        {
+            RepositoryAdapter adapter(&repository, QStringLiteral("test"));
+            QVERIFY(!adapter.launchAtStartup());
+            QSignalSpy settingsSpy(&adapter, &RepositoryAdapter::settingsChanged);
+            adapter.setLaunchAtStartup(true);
+            QVERIFY(adapter.launchAtStartup());
+            QCOMPARE(settingsSpy.size(), 1);
+
+            QSettings runKey(testRunKeyPath(), QSettings::NativeFormat);
+            const QString command = runKey.value(QStringLiteral("ThatDoIt")).toString();
+            QVERIFY(command.startsWith(QLatin1Char('"')) && command.endsWith(QLatin1Char('"')));
+            QVERIFY(command.contains(QDir::toNativeSeparators(QCoreApplication::applicationFilePath())));
+        }
+        {
+            RepositoryAdapter restored(&repository, QStringLiteral("test"));
+            QVERIFY(restored.launchAtStartup());
+            restored.setLaunchAtStartup(false);
+            QVERIFY(!restored.launchAtStartup());
+        }
+        QSettings runKey(testRunKeyPath(), QSettings::NativeFormat);
+        QVERIFY(!runKey.contains(QStringLiteral("ThatDoIt")));
+#endif
     }
 
     void clearAllDataDeletesStorageAndPreservesPreferences()

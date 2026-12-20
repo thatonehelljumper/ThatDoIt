@@ -5,7 +5,6 @@ import QtQuick.Layouts
 Item {
     id: root
 
-    signal hideToTrayRequested()
     signal deleteAllDataRequested()
 
     readonly property int pageMargin: width < 600 ? 16 : 24
@@ -45,12 +44,6 @@ Item {
                     anchors.fill: parent
                     anchors.margins: root.cardMargin
                     spacing: 12
-                    Text { text: qsTr("Название профиля"); color: Theme.textMuted; font.pixelSize: 12 }
-                    AppField {
-                        text: appRepository.profileName
-                        Layout.fillWidth: true
-                        onEditingFinished: appRepository.profileName = text
-                    }
                     Text { text: qsTr("Текущее устройство"); color: Theme.textMuted; font.pixelSize: 12 }
                     AppField {
                         text: appRepository.deviceName
@@ -95,13 +88,25 @@ Item {
                             onClicked: appRepository.closeToTray = checked
                         }
                     }
-                    AppButton {
-                        objectName: "hideToTrayButton"
-                        visible: Qt.platform.os !== "android"
-                        text: qsTr("Скрыть в трей")
-                        enabled: typeof trayIconAvailable !== "undefined" && trayIconAvailable
+                    RowLayout {
+                        visible: Qt.platform.os === "windows"
                         Layout.fillWidth: true
-                        onClicked: root.hideToTrayRequested()
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Text { text: qsTr("Запускать вместе с Windows"); color: Theme.text }
+                            Text {
+                                text: qsTr("Приложение будет автоматически запускаться после входа в систему.")
+                                color: Theme.textMuted
+                                font.pixelSize: 12
+                                wrapMode: Text.Wrap
+                                Layout.fillWidth: true
+                            }
+                        }
+                        AppSwitch {
+                            objectName: "launchAtStartupSwitch"
+                            checked: appRepository.launchAtStartup
+                            onClicked: appRepository.launchAtStartup = checked
+                        }
                     }
                 }
             }

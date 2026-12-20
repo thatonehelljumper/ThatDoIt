@@ -226,6 +226,10 @@ ApplicationWindow {
         QCoreApplication::setApplicationName(QStringLiteral("UiInteraction"));
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDirectory.path());
+#if defined(Q_OS_WIN)
+        qputenv("THATDOIT_AUTOSTART_RUN_KEY",
+            QStringLiteral("HKEY_CURRENT_USER\\Software\\ThatDoItTests\\InteractionAutostartRun").toUtf8());
+#endif
         QQuickStyle::setStyle(QStringLiteral("Fusion"));
         // QTest доставляет тач только от зарегистрированных устройств
         // (QWindowSystemInterface отбрасывает события незарегистрированных).
@@ -239,6 +243,13 @@ ApplicationWindow {
         QSettings settings;
         settings.clear();
         settings.sync();
+#if defined(Q_OS_WIN)
+        QSettings runKey(
+            QStringLiteral("HKEY_CURRENT_USER\\Software\\ThatDoItTests\\InteractionAutostartRun"),
+            QSettings::NativeFormat);
+        runKey.clear();
+        runKey.sync();
+#endif
     }
 
     void cleanup()
@@ -1780,22 +1791,36 @@ ApplicationWindow {
     {
         loadMain(true);
         m_window->setProperty("currentPage", QStringLiteral("settings"));
+        m_window->resize(600, 900);
         QTest::qWait(50);
-        auto *hideButton = m_window->findChild<QQuickItem *>(QStringLiteral("hideToTrayButton"));
+        QVERIFY(!m_window->findChild<QQuickItem *>(QStringLiteral("hideToTrayButton")));
         auto *closeSwitch = m_window->findChild<QQuickItem *>(QStringLiteral("closeToTraySwitch"));
-        QVERIFY(hideButton && closeSwitch);
-        QVERIFY(hideButton->property("enabled").toBool());
+        QVERIFY(closeSwitch);
         QVERIFY(!closeSwitch->property("checked").toBool());
         auto *showCompletedText = findTextItem(m_window->contentItem(), QStringLiteral("Показывать выполненные"));
+        auto *closeToTrayText = findTextItem(m_window->contentItem(), QStringLiteral("Скрывать в трей при закрытии"));
         auto *appearanceHeader = findTextItem(m_window->contentItem(), QStringLiteral("Оформление"));
-        QVERIFY(showCompletedText && appearanceHeader);
-        QVERIFY(sceneRectOf(hideButton).top() > sceneRectOf(showCompletedText).top());
-        QVERIFY(sceneRectOf(hideButton).bottom() < sceneRectOf(appearanceHeader).top());
+        QVERIFY(showCompletedText && closeToTrayText && appearanceHeader);
+        QVERIFY(sceneRectOf(closeSwitch).top() > sceneRectOf(showCompletedText).top());
+        QVERIFY(sceneRectOf(closeToTrayText).bottom() < sceneRectOf(appearanceHeader).top());
 
-        QVERIFY(QMetaObject::invokeMethod(hideButton, "clicked", Qt::DirectConnection));
-        QTRY_VERIFY(!m_window->isVisible());
-        m_window->show();
-        QVERIFY(QTest::qWaitForWindowExposed(m_window));
+#if defined(Q_OS_WIN)
+        auto *launchSwitch = m_window->findChild<QQuickItem *>(QStringLiteral("launchAtStartupSwitch"));
+        auto *launchText = findTextItem(m_window->contentItem(), QStringLiteral("Запускать вместе с Windows"));
+        QVERIFY(launchSwitch && launchText);
+        QVERIFY(sceneRectOf(launchSwitch).top() > sceneRectOf(closeSwitch).top());
+        QVERIFY(sceneRectOf(launchSwitch).bottom() < sceneRectOf(appearanceHeader).top());
+        QVERIFY(!m_adapter->launchAtStartup());
+
+        const QPoint launchCenter = centerOf(launchSwitch);
+        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, launchCenter);
+        QTRY_VERIFY(m_adapter->launchAtStartup());
+        QTRY_VERIFY(launchSwitch->property("checked").toBool());
+
+        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, launchCenter);
+        QTRY_VERIFY(!m_adapter->launchAtStartup());
+        QTRY_VERIFY(!launchSwitch->property("checked").toBool());
+#endif
 
         m_adapter->setCloseToTray(true);
         QTRY_VERIFY(closeSwitch->property("checked").toBool());

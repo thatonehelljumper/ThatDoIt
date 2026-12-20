@@ -28,6 +28,7 @@ class RepositoryAdapter final : public QObject
     Q_PROPERTY(QString deviceName READ deviceName WRITE setDeviceName NOTIFY settingsChanged)
     Q_PROPERTY(bool showCompleted READ showCompleted WRITE setShowCompleted NOTIFY settingsChanged)
     Q_PROPERTY(bool closeToTray READ closeToTray WRITE setCloseToTray NOTIFY settingsChanged)
+    Q_PROPERTY(bool launchAtStartup READ launchAtStartup WRITE setLaunchAtStartup NOTIFY settingsChanged)
     Q_PROPERTY(QString themeMode READ themeMode WRITE setThemeMode NOTIFY appearanceChanged)
     Q_PROPERTY(bool effectiveDark READ effectiveDark NOTIFY appearanceChanged)
     Q_PROPERTY(QString systemColorScheme READ systemColorScheme NOTIFY appearanceChanged)
@@ -60,6 +61,7 @@ public:
     [[nodiscard]] QString deviceName() const { return m_deviceName; }
     [[nodiscard]] bool showCompleted() const { return m_showCompleted; }
     [[nodiscard]] bool closeToTray() const { return m_closeToTray; }
+    [[nodiscard]] bool launchAtStartup() const { return m_launchAtStartup; }
     [[nodiscard]] QString themeMode() const { return m_themeMode; }
     [[nodiscard]] bool effectiveDark() const { return m_effectiveDark; }
     [[nodiscard]] QString systemColorScheme() const;
@@ -83,6 +85,7 @@ public:
     void setDeviceName(const QString &value);
     void setShowCompleted(bool value);
     void setCloseToTray(bool value);
+    void setLaunchAtStartup(bool value);
     void setThemeMode(const QString &value);
     void setAccentColor(const QString &value);
 
@@ -202,6 +205,7 @@ private:
     QString m_deviceName;
     bool m_showCompleted = false;
     bool m_closeToTray = false;
+    bool m_launchAtStartup = false;
     QString m_themeMode = QStringLiteral("system");
     bool m_effectiveDark = false;
     QString m_accentColor = QStringLiteral("#4b3f8f");

@@ -385,7 +385,6 @@ ApplicationWindow {
                             screenActive: window.currentPage === "devices"
                         }
                         SettingsView {
-                            onHideToTrayRequested: window.hide()
                             onDeleteAllDataRequested: deleteAllDataDialog.open()
                         }
                         ConflictView {

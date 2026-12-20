@@ -3,6 +3,7 @@
 #include "core/Validation.h"
 #include "platform/DeviceName.h"
 #include "platform/ImagePicker.h"
+#include "platform/LaunchAtStartup.h"
 #include "platform/SystemTheme.h"
 #include "storage/SqliteRepository.h"
 #include "sync/SyncProtocol.h"
@@ -131,6 +132,7 @@ RepositoryAdapter::RepositoryAdapter(
     }
     m_showCompleted = settings.value(QStringLiteral("view/show_completed"), false).toBool();
     m_closeToTray = settings.value(QStringLiteral("window/close_to_tray"), false).toBool();
+    m_launchAtStartup = launchAtStartupEnabled();
     const QString storedThemeMode = settings.value(QStringLiteral("appearance/theme_mode"), m_themeMode).toString();
     if (isValidThemeMode(storedThemeMode))
         m_themeMode = storedThemeMode;
@@ -474,6 +476,20 @@ void RepositoryAdapter::setCloseToTray(bool value)
     QSettings settings;
     settings.setValue(QStringLiteral("window/close_to_tray"), m_closeToTray);
     settings.sync();
+    emit settingsChanged();
+}
+
+void RepositoryAdapter::setLaunchAtStartup(bool value)
+{
+    if (m_launchAtStartup == value)
+        return;
+    if (!setLaunchAtStartupEnabled(value)) {
+        apply(false, QStringLiteral("Не удалось изменить настройку автозапуска Windows."));
+        emit settingsChanged();
+        return;
+    }
+    m_launchAtStartup = value;
+    apply(true, QString());
     emit settingsChanged();
 }
 

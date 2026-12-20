@@ -7,6 +7,7 @@ add_library(thatdoit_platform STATIC
     DeviceName.h
     ImagePicker.h
     InputFocusFilter.h
+    LaunchAtStartup.h
     NetworkInfo.h
     SelfSignedCertificate.h
     SystemBars.h
@@ -16,6 +17,7 @@ add_library(thatdoit_platform STATIC
     DeviceName.cpp
     ImagePicker.cpp
     InputFocusFilter.cpp
+    LaunchAtStartup.cpp
     NetworkInfo.cpp
     SelfSignedCertificate.cpp
     SystemBars.cpp
