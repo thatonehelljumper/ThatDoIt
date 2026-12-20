@@ -26,7 +26,7 @@ Item {
 
     readonly property bool opened: position > 0.999
     readonly property bool settling: settleAnim.running
-    readonly property bool gestureActive: edgeDrag.active || panelDrag.active
+    readonly property bool gestureActive: dragInProgress || edgeDrag.active || panelDrag.active
     readonly property real touchSlop: Math.round(Theme.swipeSlopDp * root.dpScale)
 
     default property alias contentData: contentHost.data
@@ -45,13 +45,22 @@ Item {
     property int dragDirection: 1
     property bool dragInProgress: false
     property bool hapticArmed: true
+    property bool suppressingSettleStop: false
+
+    function stopSettle() {
+        if (!settleAnim.running)
+            return
+        suppressingSettleStop = true
+        settleAnim.stop()
+        suppressingSettleStop = false
+    }
 
     function beginDrag(sceneX) {
-        settleAnim.stop()
+        dragInProgress = true
+        stopSettle()
         dragStartX = sceneX
         dragStartPosition = position
         dragDirection = position < 0.5 ? 1 : -1
-        dragInProgress = true
         hapticArmed = position < Theme.swipeCommitFraction
     }
 
@@ -81,16 +90,24 @@ Item {
             return
         dragInProgress = false
         const widthPx = Math.max(1.0, drawerWidth)
-        // Смещение и скорость проецируем на направление текущего жеста,
-        // чтобы флик одинаково работал при открытии и закрытии любой панели.
-        const deltaPx = (sceneX - dragStartX) * openSign * dragDirection
-        const velocityPx = velocityX * openSign * dragDirection
-        const deltaDp = deltaPx / dpScale
+        // Направление считаем по фактическому смещению и скорости этого жеста,
+        // а не по позиции в момент захвата: при реверсе посреди доводки панель
+        // едет туда, куда потянули (или бросили) палец, без отскока назад.
+        const movePx = (sceneX - dragStartX) * openSign
+        const velocityPx = velocityX * openSign
+        const deltaDp = movePx / dpScale
         const velocityDp = velocityPx / dpScale
-        const committed = deltaPx / widthPx > Theme.swipeCommitFraction
-            || (deltaDp > Theme.swipeFlickDistanceDp
-                && velocityDp > Theme.swipeFlickVelocityDp)
-        settleTo(committed ? (dragDirection > 0 ? 1 : 0) : dragStartPosition)
+        const flickMinDp = Theme.swipeFlickDistanceDp * 0.2
+        let target
+        if (deltaDp > flickMinDp && velocityDp > Theme.swipeFlickVelocityDp)
+            target = 1
+        else if (deltaDp < -flickMinDp && velocityDp < -Theme.swipeFlickVelocityDp)
+            target = 0
+        else
+            // Проекция движения на 150 мс вперёд с учётом скорости отпускания:
+            // продолжает намерение даже при остановке пальца в середине панели.
+            target = (position + (velocityPx / widthPx) * 0.15) >= 0.5 ? 1 : 0
+        settleTo(target)
     }
 
     function cancelDrag() {
@@ -101,15 +118,15 @@ Item {
     }
 
     function settleTo(target) {
-        settleAnim.stop()
+        stopSettle()
         if (position === target) {
             openLatch = target === 1
             return
         }
         settleAnim.to = target
-        // Доводка с easing-кривой: 200–300 мс в зависимости от оставшегося пути.
-        settleAnim.duration = Math.round(200
-            + 100 * Math.min(1.0, Math.abs(target - position)))
+        const span = Math.max(1, Theme.swipeSettleMaxDuration - Theme.swipeSettleDuration)
+        settleAnim.duration = Math.round(Theme.swipeSettleDuration
+            + span * Math.min(1.0, Math.abs(target - position)))
         settleAnim.start()
     }
 
@@ -141,7 +158,7 @@ Item {
         property: "position"
         easing.type: Easing.OutCubic
         onStopped: {
-            if (root.gestureActive)
+            if (root.suppressingSettleStop || root.gestureActive)
                 return
             if (to === 1 && root.position > 0.99)
                 root.position = 1
@@ -232,14 +249,14 @@ Item {
             id: panelDrag
             acceptedDevices: PointerDevice.TouchScreen
             enabled: root.interactive && root.builtInGestures && root.openLatch
-                && !root.settling && !edgeDrag.active
+                && !edgeDrag.active
             target: null
             yAxis.enabled: false
             dragThreshold: root.touchSlop
             grabPermissions: PointerHandler.CanTakeOverFromAnything
             onActiveChanged: {
                 if (active) {
-                    root.beginDrag(centroid.scenePressPosition.x)
+                    root.beginDrag(centroid.scenePosition.x)
                     root.updateDrag(centroid.scenePosition.x)
                 } else {
                     root.endDrag(centroid.scenePosition.x, centroid.velocity.x)
@@ -268,14 +285,14 @@ Item {
             id: edgeDrag
             acceptedDevices: PointerDevice.TouchScreen
             enabled: root.interactive && root.builtInGestures && !root.openLatch
-                && !root.settling && !panelDrag.active
+                && !panelDrag.active
             target: null
             yAxis.enabled: false
             dragThreshold: root.touchSlop
             grabPermissions: PointerHandler.CanTakeOverFromAnything
             onActiveChanged: {
                 if (active) {
-                    root.beginDrag(centroid.scenePressPosition.x)
+                    root.beginDrag(centroid.scenePosition.x)
                     root.updateDrag(centroid.scenePosition.x)
                 } else {
                     root.endDrag(centroid.scenePosition.x, centroid.velocity.x)

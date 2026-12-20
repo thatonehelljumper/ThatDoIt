@@ -272,20 +272,20 @@ bool MockAppRepository::createEntry(const Entry &requestedEntry, QString *errorM
     if (spaceIndex < 0 || !m_spaces.at(spaceIndex).deletedAt.isNull())
         return reject(errorMessage, QStringLiteral("Пространство не найдено."));
     if (indexOfEntry(newEntry.id, true) >= 0)
-        return reject(errorMessage, QStringLiteral("Запись с таким идентификатором уже существует."));
+        return reject(errorMessage, QStringLiteral("Задача с таким идентификатором уже существует."));
 
     int parentIndex = -1;
     if (!newEntry.parentId.isNull()) {
         parentIndex = indexOfEntry(newEntry.parentId);
         if (parentIndex < 0)
-            return reject(errorMessage, QStringLiteral("Родительская запись не найдена."));
+            return reject(errorMessage, QStringLiteral("Родительская задача не найдена."));
         const Entry &parent = m_entries.at(parentIndex);
         if (!parent.isTopLevel())
             return reject(errorMessage, QStringLiteral("Допускается только один уровень вложенности."));
         if (parent.spaceId != newEntry.spaceId || parent.date != newEntry.date)
-            return reject(errorMessage, QStringLiteral("Дочерняя запись должна быть в пространстве и дне родителя."));
+            return reject(errorMessage, QStringLiteral("Дочерняя задача должна быть в пространстве и дне родителя."));
         if (parent.kind != newEntry.kind)
-            return reject(errorMessage, QStringLiteral("Тип дочерней записи должен совпадать с родителем."));
+            return reject(errorMessage, QStringLiteral("Тип дочерней задачи должен совпадать с родителем."));
     }
 
     for (Entry &candidate : m_entries) {
@@ -313,9 +313,9 @@ bool MockAppRepository::setEntryText(const Id &entryId, const QString &text, QSt
 {
     const int index = indexOfEntry(entryId);
     if (index < 0)
-        return reject(errorMessage, QStringLiteral("Запись не найдена."));
+        return reject(errorMessage, QStringLiteral("Задача не найдена."));
     if (text.trimmed().isEmpty())
-        return reject(errorMessage, QStringLiteral("Текст записи не должен быть пустым."));
+        return reject(errorMessage, QStringLiteral("Текст задачи не должен быть пустым."));
     m_entries[index].text = text.trimmed();
     emitChanged(m_entries.at(index));
     return accept(errorMessage);
@@ -326,7 +326,7 @@ bool MockAppRepository::setEntryDescription(
 {
     const int index = indexOfEntry(entryId);
     if (index < 0)
-        return reject(errorMessage, QStringLiteral("Запись не найдена."));
+        return reject(errorMessage, QStringLiteral("Задача не найдена."));
     if (m_entries.at(index).kind != Entry::Kind::Task || !m_entries.at(index).isTopLevel())
         return reject(errorMessage, QStringLiteral("Описание доступно только полноценной задаче."));
     m_entries[index].description = description;
@@ -338,11 +338,11 @@ bool MockAppRepository::setEntryDate(const Id &entryId, const QDate &date, QStri
 {
     const int index = indexOfEntry(entryId);
     if (index < 0)
-        return reject(errorMessage, QStringLiteral("Запись не найдена."));
+        return reject(errorMessage, QStringLiteral("Задача не найдена."));
     if (!date.isValid())
         return reject(errorMessage, QStringLiteral("Укажите корректную дату."));
     if (!m_entries.at(index).isTopLevel())
-        return reject(errorMessage, QStringLiteral("Переносится родительская запись, а не её дочерний элемент."));
+        return reject(errorMessage, QStringLiteral("Переносится родительская задача, а не её дочерний элемент."));
     const Entry old = m_entries.at(index);
     if (old.date == date)
         return accept(errorMessage);
@@ -370,7 +370,7 @@ bool MockAppRepository::setEntryTime(const Id &entryId, const QTime &time, QStri
 {
     const int index = indexOfEntry(entryId);
     if (index < 0)
-        return reject(errorMessage, QStringLiteral("Запись не найдена."));
+        return reject(errorMessage, QStringLiteral("Задача не найдена."));
     if (m_entries.at(index).kind != Entry::Kind::Task || !m_entries.at(index).isTopLevel())
         return reject(errorMessage, QStringLiteral("Время доступно только полноценной задаче."));
     if ((!time.isNull() && !time.isValid())
@@ -387,7 +387,7 @@ bool MockAppRepository::setEntryPosition(const Id &entryId, qint64 position, QSt
 {
     const int index = indexOfEntry(entryId);
     if (index < 0)
-        return reject(errorMessage, QStringLiteral("Запись не найдена."));
+        return reject(errorMessage, QStringLiteral("Задача не найдена."));
     if (position < 0)
         return reject(errorMessage, QStringLiteral("Позиция не может быть отрицательной."));
     m_entries[index].position = position;
@@ -399,9 +399,9 @@ bool MockAppRepository::setEntryParent(const Id &entryId, const Id &parentId, QS
 {
     const int index = indexOfEntry(entryId);
     if (index < 0)
-        return reject(errorMessage, QStringLiteral("Запись не найдена."));
+        return reject(errorMessage, QStringLiteral("Задача не найдена."));
     if (entryId == parentId)
-        return reject(errorMessage, QStringLiteral("Запись не может быть родителем самой себя."));
+        return reject(errorMessage, QStringLiteral("Задача не может быть родителем самой себя."));
     if (!parentId.isNull()) {
         const int parentIndex = indexOfEntry(parentId);
         if (parentIndex < 0 || !m_entries.at(parentIndex).isTopLevel() || !children(entryId).isEmpty())
@@ -409,7 +409,7 @@ bool MockAppRepository::setEntryParent(const Id &entryId, const Id &parentId, QS
         const Entry &parent = m_entries.at(parentIndex);
         Entry &child = m_entries[index];
         if (parent.spaceId != child.spaceId || parent.kind != child.kind || parent.date != child.date)
-            return reject(errorMessage, QStringLiteral("Родитель и дочерняя запись должны иметь один день, тип и пространство."));
+            return reject(errorMessage, QStringLiteral("Родитель и дочерняя задача должны иметь один день, тип и пространство."));
         if (!child.description.isNull() || !child.time.isNull())
             return reject(errorMessage, QStringLiteral("У дочернего элемента есть только текст и галочка."));
     }
@@ -422,7 +422,7 @@ bool MockAppRepository::setEntryCompleted(const Id &entryId, bool completed, QSt
 {
     const int index = indexOfEntry(entryId);
     if (index < 0)
-        return reject(errorMessage, QStringLiteral("Запись не найдена."));
+        return reject(errorMessage, QStringLiteral("Задача не найдена."));
     const QDateTime now = nowUtc();
     if (m_entries.at(index).isTopLevel()) {
         setCompletion(index, completed, now);
@@ -435,7 +435,7 @@ bool MockAppRepository::setEntryCompleted(const Id &entryId, bool completed, QSt
         setCompletion(index, completed, now);
         const int parentIndex = indexOfEntry(parentId);
         if (parentIndex < 0)
-            return reject(errorMessage, QStringLiteral("Родительская запись не найдена."));
+            return reject(errorMessage, QStringLiteral("Родительская задача не найдена."));
         const QVector<Entry> siblings = children(parentId);
         const bool allCompleted = !siblings.isEmpty()
             && std::all_of(siblings.cbegin(), siblings.cend(), [](const Entry &child) { return child.isCompleted(); });
@@ -450,7 +450,7 @@ bool MockAppRepository::deleteEntry(const Id &entryId, QString *errorMessage)
 {
     const int index = indexOfEntry(entryId, true);
     if (index < 0)
-        return reject(errorMessage, QStringLiteral("Запись не найдена."));
+        return reject(errorMessage, QStringLiteral("Задача не найдена."));
     const Entry current = m_entries.at(index);
     m_deleted.insert(entryId);
     if (current.isTopLevel()) {
@@ -467,7 +467,7 @@ bool MockAppRepository::restoreEntry(const Id &entryId, QString *errorMessage)
 {
     const int index = indexOfEntry(entryId, true);
     if (index < 0)
-        return reject(errorMessage, QStringLiteral("Запись не найдена."));
+        return reject(errorMessage, QStringLiteral("Задача не найдена."));
     m_deleted.remove(entryId);
     const Entry current = m_entries.at(index);
     if (current.isTopLevel()) {

@@ -34,8 +34,7 @@ Rectangle {
 
             AppCheckBox {
                 checked: root.item.completed
-                padding: 2
-                Accessible.name: root.item.completed ? qsTr("Вернуть запись") : qsTr("Выполнить запись")
+                Accessible.name: root.item.completed ? qsTr("Вернуть задачу") : qsTr("Выполнить задачу")
                 onClicked: root.completionRequested(root.item.id, checked)
             }
 
@@ -64,7 +63,7 @@ Rectangle {
             Label {
                 visible: root.item.kind === "task" && root.item.time !== null && root.item.time !== undefined
                 text: visible ? root.item.time : ""
-                color: Theme.accent
+                color: Theme.accentText
                 font.pixelSize: 12
                 font.bold: true
                 background: Rectangle { color: Theme.accentSoft; radius: 6 }
@@ -118,7 +117,6 @@ Rectangle {
                 Item { width: 26; Layout.fillHeight: true }
                 AppCheckBox {
                     checked: modelData.completed
-                    padding: 2
                     Accessible.name: modelData.text
                     onClicked: root.completionRequested(modelData.id, checked)
                 }
@@ -136,14 +134,14 @@ Rectangle {
         }
 
         AttachmentList {
-            width: parent.width - 34
-            x: 34
+            width: parent.width - 56
+            x: 56
             entryId: root.item.id
             compact: true
         }
 
         RowLayout {
-            Layout.leftMargin: 34
+            Layout.leftMargin: 56
             visible: !root.item.completed
             AppButton {
                 text: root.item.kind === "task" ? qsTr("+ Подзадача") : qsTr("+ Подпункт")

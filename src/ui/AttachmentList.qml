@@ -88,7 +88,7 @@ Item {
                                 width: parent.width - 10
                                 visible: !modelData.available
                                 text: appRepository.synchronizing ? qsTr("Ожидание загрузки…") : qsTr("Файл отсутствует")
-                                color: appRepository.synchronizing ? Theme.accent : Theme.danger
+                                color: appRepository.synchronizing ? Theme.accentText : Theme.dangerText
                                 font.pixelSize: 12
                                 wrapMode: Text.Wrap
                                 horizontalAlignment: Text.AlignHCenter
@@ -128,7 +128,7 @@ Item {
 
         Text {
             visible: !root.compact && root.attachmentModel.length > 0
-            text: qsTr("Нажмите на изображение для просмотра. Если файла нет на устройстве, запись остаётся доступной. Синхронизируйтесь с устройством, где есть изображение, или выберите исходный файл повторно через «+ Изображение».")
+            text: qsTr("Нажмите на изображение для просмотра. Если файла нет на устройстве, задача остаётся доступной. Синхронизируйтесь с устройством, где есть изображение, или выберите исходный файл повторно через «+ Изображение».")
             color: Theme.textMuted
             font.pixelSize: 12
             wrapMode: Text.Wrap

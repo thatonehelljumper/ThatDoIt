@@ -27,12 +27,6 @@ Item {
                 onClicked: appRepository.markAllNotificationsRead()
             }
         }
-        Text {
-            text: qsTr("Здесь появляются конфликты, запросы на сопряжение и ошибки синхронизации. Успешные сеансы не создают уведомлений.")
-            color: Theme.textMuted
-            wrapMode: Text.Wrap
-            Layout.fillWidth: true
-        }
         AppFlickable {
             Layout.fillWidth: true
             Layout.fillHeight: true

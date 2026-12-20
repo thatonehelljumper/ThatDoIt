@@ -5,6 +5,9 @@ import QtQuick.Layouts
 Item {
     id: root
 
+    readonly property int pageMargin: width < 600 ? 16 : 24
+    readonly property int cardMargin: width < 380 ? 12 : 16
+
     property string selectedDate: Qt.formatDate(new Date(), "yyyy-MM-dd")
     property string status: ""
     property var spacesModel: {
@@ -51,7 +54,7 @@ Item {
             return
         }
         if (titleField.text.trim() === "") {
-            status = qsTr("Введите текст записи.")
+            status = qsTr("Введите текст задачи.")
             return
         }
         if (kindCombo.currentIndex === 1 && !timeField.timeValid) {
@@ -81,9 +84,9 @@ Item {
 
         ColumnLayout {
             id: content
-            x: 24
-            y: 24
-            width: Math.min(parent.width - 48, 900)
+            x: root.pageMargin
+            y: root.pageMargin
+            width: Math.min(parent.width - root.pageMargin * 2, 900)
             spacing: 16
 
             Text {
@@ -93,7 +96,7 @@ Item {
                 font.bold: true
             }
             Text {
-                text: qsTr("Создавайте записи на прошедшие, текущие и будущие даты. Здесь отображаются те же данные, что и в ежедневнике.")
+                text: qsTr("Планируйте задачи на прошедшие, текущие и будущие даты.")
                 color: Theme.textMuted
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
@@ -109,7 +112,7 @@ Item {
                 ColumnLayout {
                     id: formColumn
                     anchors.fill: parent
-                    anchors.margins: 16
+                    anchors.margins: root.cardMargin
                     spacing: 12
 
                     RowLayout {
@@ -157,7 +160,7 @@ Item {
                         spacing: 12
                         ColumnLayout {
                             Layout.fillWidth: true
-                            Text { text: qsTr("Тип записи"); color: Theme.textMuted; font.pixelSize: 12 }
+                            Text { text: qsTr("Тип задачи"); color: Theme.textMuted; font.pixelSize: 12 }
                             AppComboBox {
                                 id: kindCombo
                                 model: [qsTr("Обычный пункт"), qsTr("Полноценная задача")]
@@ -198,7 +201,7 @@ Item {
                     Text {
                         visible: root.status !== ""
                         text: root.status
-                        color: appRepository.lastError && root.status === appRepository.lastError ? Theme.danger : Theme.success
+                        color: appRepository.lastError && root.status === appRepository.lastError ? Theme.dangerText : Theme.success
                         wrapMode: Text.Wrap
                         Layout.fillWidth: true
                     }
@@ -220,7 +223,7 @@ Item {
             }
 
             Text {
-                text: qsTr("Записи выбранного дня")
+                text: qsTr("Задачи выбранного дня")
                 color: Theme.text
                 font.pixelSize: 19
                 font.bold: true
@@ -228,7 +231,7 @@ Item {
             }
             Text {
                 visible: root.previewModel.length === 0
-                text: qsTr("Пока пусто — новая запись станет первой строкой.")
+                text: qsTr("Пока пусто — новая задача станет первой строкой.")
                 color: Theme.textMuted
             }
             Repeater {

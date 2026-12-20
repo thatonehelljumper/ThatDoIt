@@ -6,9 +6,28 @@ Item {
     id: root
 
     readonly property bool compact: width < 640
+    property bool screenActive: visible
     property string pairingPeerId: ""
     property string removeDeviceId: ""
     property string removeDeviceName: ""
+    readonly property var networkInfoSource: typeof networkInfo !== "undefined" ? networkInfo : null
+    readonly property string wifiSsid: networkInfoSource && networkInfoSource.wifiSsid
+        ? String(networkInfoSource.wifiSsid).trim() : ""
+    readonly property string networkTitle: wifiSsid.length > 0
+        ? qsTr("Обнаружено в Wi-Fi «%1»").arg(wifiSsid)
+        : qsTr("Обнаружено в локальной сети")
+
+    function refreshNetworkInfo(allowPermissionRequest) {
+        if (networkInfoSource && typeof networkInfoSource.refresh === "function")
+            networkInfoSource.refresh(allowPermissionRequest)
+    }
+
+    onScreenActiveChanged: {
+        if (screenActive)
+            refreshNetworkInfo(true)
+    }
+    onNetworkInfoSourceChanged: refreshNetworkInfo(screenActive)
+    Component.onCompleted: refreshNetworkInfo(false)
 
     AppFlickable {
         id: contentFlickable
@@ -53,7 +72,7 @@ Item {
                     anchors.fill: parent
                     anchors.margins: 12
                     text: appRepository.syncStatus
-                    color: Theme.accent
+                    color: Theme.accentText
                     wrapMode: Text.Wrap
                     verticalAlignment: Text.AlignVCenter
                 }
@@ -78,8 +97,8 @@ Item {
                     }
                     Text {
                         text: appRepository.pairingCode === ""
-                            ? qsTr("На этом устройстве получите код, затем выберите его в списке обнаруженных устройств на новом устройстве и введите код.")
-                            : qsTr("Введите этот код на новом устройстве в течение пяти минут. После проверки кода подтвердите запрос здесь.")
+                            ? qsTr("Получите код и введите его на новом устройстве.")
+                            : qsTr("Действует 5 минут. Затем подтвердите запрос здесь.")
                         color: Theme.textMuted
                         wrapMode: Text.Wrap
                         Layout.fillWidth: true
@@ -87,12 +106,13 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         Text {
+                            objectName: "pairingCodeText"
                             visible: appRepository.pairingCode !== ""
                             text: appRepository.pairingCode
-                            color: Theme.accent
-                            font.pixelSize: 32
+                            color: Theme.accentText
+                            font.pixelSize: root.compact ? 26 : 32
                             font.bold: true
-                            font.letterSpacing: 5
+                            font.letterSpacing: root.compact ? 2 : 4
                             Layout.fillWidth: true
                         }
                         AppButton {
@@ -124,7 +144,7 @@ Item {
                         Layout.fillWidth: true
                         implicitHeight: requestLayout.implicitHeight + 28
                         radius: Theme.radius
-                        color: Theme.accentSoft
+                        color: Theme.accentTextSoft
                         border.color: Theme.accent
                         ColumnLayout {
                             id: requestLayout
@@ -164,18 +184,14 @@ Item {
             }
 
             Text {
-                text: qsTr("Обнаружено в локальной сети")
+                objectName: "discoveredHeaderText"
+                text: root.networkTitle
                 color: Theme.text
                 font.pixelSize: 20
                 font.bold: true
-                Layout.topMargin: 4
-            }
-            Text {
-                visible: appRepository.discoveredDevices.length === 0
-                text: qsTr("Доступных узлов пока нет. Запустите ThatDoIt на другом устройстве в той же сети.")
-                color: Theme.textMuted
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
+                Layout.topMargin: 4
             }
             Repeater {
                 model: appRepository.discoveredDevices
@@ -287,7 +303,7 @@ Item {
                         }
                         Text {
                             text: modelData.pendingText
-                            color: modelData.pending ? Theme.accent : Theme.textMuted
+                            color: modelData.pending ? Theme.accentText : Theme.textMuted
                             font.pixelSize: 12
                             wrapMode: Text.Wrap
                             Layout.fillWidth: true
@@ -328,25 +344,79 @@ Item {
 
     AppDialog {
         id: pairingDialog
+        objectName: "pairingDialog"
         title: qsTr("Подключить устройство")
         onOpened: {
+            pairingCodeField.updatingCode = true
             pairingCodeField.text = ""
+            pairingCodeField.updatingCode = false
+            pairingCodeField.cursorPosition = 0
             pairingCodeField.forceActiveFocus()
         }
         contentItem: ColumnLayout {
             spacing: 12
             Text {
-                text: qsTr("Введите восьмизначный код, показанный на другом устройстве.")
+                text: qsTr("Введите код в формате 0000-0000.")
                 color: Theme.textMuted
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
             }
             AppField {
                 id: pairingCodeField
+                objectName: "pairingCodeField"
+                property bool updatingCode: false
+                property int codeCursorRequest: 0
+
                 Layout.fillWidth: true
-                placeholderText: "00000000"
-                inputMethodHints: Qt.ImhDigitsOnly
-                validator: RegularExpressionValidator { regularExpression: /[0-9]{0,8}/ }
+                placeholderText: "0000-0000"
+                inputMethodHints: Qt.ImhDigitsOnly | Qt.ImhNoPredictive
+
+                function cursorAfterDigits(formatted, digitCount) {
+                    if (digitCount <= 0) return 0
+                    var seen = 0
+                    for (var i = 0; i < formatted.length; ++i) {
+                        const ch = formatted.charAt(i)
+                        if (ch >= "0" && ch <= "9") ++seen
+                        if (seen === digitCount)
+                            return digitCount === 4 && i + 1 < formatted.length ? i + 2 : i + 1
+                    }
+                    return formatted.length
+                }
+
+                onTextChanged: {
+                    if (updatingCode) return
+                    ++codeCursorRequest
+                    const formatted = appRepository.formatPairingCode(text)
+                    if (formatted === text) return
+                    const digitsBeforeCursor = text.slice(0, cursorPosition).replace(/[^0-9]/g, "").length
+                    const nextCursor = cursorAfterDigits(formatted, Math.min(8, digitsBeforeCursor))
+                    const request = codeCursorRequest
+                    updatingCode = true
+                    text = formatted
+                    cursorPosition = nextCursor
+                    updatingCode = false
+                    Qt.callLater(function() {
+                        if (pairingCodeField.codeCursorRequest === request)
+                            pairingCodeField.cursorPosition = Math.min(nextCursor, pairingCodeField.text.length)
+                    })
+                }
+
+                Keys.onPressed: function(event) {
+                    // Backspace сразу после тире удаляет цифру перед тире, иначе маска
+                    // мгновенно вернула бы тире и ввод бы «залип».
+                    if (event.key === Qt.Key_Backspace && cursorPosition === 5
+                            && selectionStart === selectionEnd
+                            && text.length >= 5 && text.charAt(4) === "-") {
+                        const formatted = appRepository.formatPairingCode(text.slice(0, 3) + text.slice(4))
+                        ++codeCursorRequest
+                        updatingCode = true
+                        text = formatted
+                        cursorPosition = 3
+                        updatingCode = false
+                        event.accepted = true
+                    }
+                }
+
                 onAccepted: acceptButton.clicked()
             }
             RowLayout {
@@ -360,15 +430,16 @@ Item {
                 Item { Layout.fillWidth: true }
                 AppButton {
                     id: acceptButton
+                    objectName: "pairingAcceptButton"
                     text: qsTr("Подключить")
                     variant: "primary"
-                    enabled: pairingCodeField.text.length === 8
+                    enabled: appRepository.isPairingCodeValid(pairingCodeField.text)
                     onClicked: pairingDialog.accept()
                 }
             }
         }
         onAccepted: {
-            if (pairingCodeField.text.length === 8)
+            if (appRepository.isPairingCodeValid(pairingCodeField.text))
                 appRepository.requestPairing(root.pairingPeerId, pairingCodeField.text)
         }
     }
@@ -380,7 +451,7 @@ Item {
         contentItem: ColumnLayout {
             spacing: 12
             Text {
-                text: qsTr("%1 исчезнет из списка «Мои устройства» и не сможет подключаться без нового сопряжения. Подключить его заново можно будет по коду. Уже полученные этим устройством копии данных останутся на нём.").arg(root.removeDeviceName)
+                text: qsTr("«%1» не сможет подключаться без нового кода. Уже полученные данные на нём сохранятся.").arg(root.removeDeviceName)
                 color: Theme.text
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
@@ -427,19 +498,17 @@ Item {
             spacing: 12
             Text {
                 text: appRepository.diarySnapshotOffer.pairing
-                    ? qsTr("Ежедневник и все общие категории на этом устройстве будут заменены состоянием устройства, показавшего код. Получено пространств: %1, записей: %2. Личные категории и их вложения не изменятся.")
+                    ? qsTr("Общие данные будут заменены данными устройства с кодом: пространств %1, задач %2. Личные категории не изменятся.")
                         .arg(appRepository.diarySnapshotOffer.spaceCount || 0)
                         .arg(appRepository.diarySnapshotOffer.entryCount || 0)
-                    : qsTr("Локальные записи общего ежедневника будут заменены состоянием другого устройства. Получено записей: %1. Личные категории не изменятся.")
+                    : qsTr("Ежедневник будет заменён данными другого устройства (%1 задач). Личные категории не изменятся.")
                         .arg(appRepository.diarySnapshotOffer.entryCount || 0)
                 color: Theme.text
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
             }
             Text {
-                text: appRepository.diarySnapshotOffer.pairing
-                    ? qsTr("«Да с бэкапом» сначала скопирует текущие общие записи с иерархией, вложениями, датами и отметками выполнения в локальные категории «Бэкап». Существующие бэкапы сохраняются.")
-                    : qsTr("«Да с бэкапом» сначала скопирует текущие записи с подпунктами, датами и отметками выполнения в локальную категорию «Бэкап». Существующие бэкапы сохраняются.")
+                text: qsTr("«Да с бэкапом» сначала скопирует текущие задачи в локальную категорию «Бэкап».")
                 color: Theme.textMuted
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true

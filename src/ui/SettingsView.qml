@@ -3,6 +3,11 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 Item {
+    id: root
+
+    readonly property int pageMargin: width < 600 ? 16 : 24
+    readonly property int cardMargin: width < 380 ? 12 : 16
+
     AppFlickable {
         anchors.fill: parent
         contentHeight: content.implicitHeight + 48
@@ -10,9 +15,9 @@ Item {
         ScrollBar.vertical: AppScrollBar { policy: ScrollBar.AsNeeded }
         ColumnLayout {
             id: content
-            x: 24
-            y: 24
-            width: Math.min(parent.width - 48, 720)
+            x: root.pageMargin
+            y: root.pageMargin
+            width: Math.min(parent.width - root.pageMargin * 2, 720)
             spacing: 16
             Text {
                 text: qsTr("Настройки")
@@ -21,7 +26,7 @@ Item {
                 font.bold: true
             }
             Text {
-                text: qsTr("Названия и показ выполненных сохраняются на этом устройстве и восстанавливаются после перезапуска.")
+                text: qsTr("Сохраняются только на этом устройстве.")
                 color: Theme.textMuted
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
@@ -35,7 +40,7 @@ Item {
                 ColumnLayout {
                     id: fields
                     anchors.fill: parent
-                    anchors.margins: 16
+                    anchors.margins: root.cardMargin
                     spacing: 12
                     Text { text: qsTr("Название профиля"); color: Theme.textMuted; font.pixelSize: 12 }
                     AppField {
@@ -85,7 +90,7 @@ Item {
                 ColumnLayout {
                     id: appearanceFields
                     anchors.fill: parent
-                    anchors.margins: 16
+                    anchors.margins: root.cardMargin
                     spacing: 10
 
                     Text { text: qsTr("Тема"); color: Theme.textMuted; font.pixelSize: 12 }
@@ -114,17 +119,6 @@ Item {
                             onClicked: appRepository.themeMode = "dark"
                         }
                     }
-                    Text {
-                        visible: appRepository.themeMode === "system"
-                        text: appRepository.effectiveDark
-                            ? qsTr("Сейчас в системе выбрана тёмная тема. Изменение системной темы применяется автоматически.")
-                            : qsTr("Сейчас в системе выбрана светлая тема. Изменение системной темы применяется автоматически.")
-                        color: Theme.textMuted
-                        font.pixelSize: 12
-                        wrapMode: Text.Wrap
-                        Layout.fillWidth: true
-                    }
-
                     Text {
                         text: qsTr("Акцентный цвет")
                         color: Theme.textMuted
@@ -217,13 +211,13 @@ Item {
                 ColumnLayout {
                     id: about
                     anchors.fill: parent
-                    anchors.margins: 16
+                    anchors.margins: root.cardMargin
                     Text { text: "ThatDoIt " + appRepository.applicationVersion; color: Theme.text }
                     Text { text: qsTr("Хранилище: %1").arg(appRepository.storageDescription); color: Theme.textMuted; wrapMode: Text.Wrap; Layout.fillWidth: true }
                     Text { text: qsTr("Синхронизация: %1").arg(appRepository.syncStatus); color: Theme.textMuted; wrapMode: Text.Wrap; Layout.fillWidth: true }
                     Text {
                         visible: Qt.platform.os === "android"
-                        text: qsTr("На Android синхронизация запускается при открытии, возвращении в приложение и во время активной работы. Постоянная фоновая синхронизация не используется.")
+                        text: qsTr("На Android синхронизация работает только при активном приложении.")
                         color: Theme.textMuted
                         wrapMode: Text.Wrap
                         Layout.fillWidth: true

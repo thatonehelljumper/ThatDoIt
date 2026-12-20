@@ -14,6 +14,7 @@
 #include <QTemporaryDir>
 #include <QUdpSocket>
 #include <QtTest>
+#include <cmath>
 #include <memory>
 
 using namespace ThatDoIt;
@@ -73,7 +74,11 @@ struct NetworkNode
 void pairThroughAdapters(NetworkNode &trusted, NetworkNode &joining)
 {
     QVERIFY2(trusted.adapter->beginPairing(), qPrintable(trusted.adapter->lastError()));
+    QVERIFY(QRegularExpression(QStringLiteral("^\\d{4}-\\d{4}$"))
+            .match(trusted.adapter->pairingCode()).hasMatch());
     QTRY_VERIFY_WITH_TIMEOUT(!joining.network->discoveredPeers().isEmpty(), 15000);
+    QVERIFY(!joining.adapter->requestPairing(trusted.id(), QStringLiteral("123-45")));
+    QVERIFY(!joining.adapter->lastError().isEmpty());
     QVERIFY2(joining.adapter->requestPairing(trusted.id(), trusted.adapter->pairingCode()),
         qPrintable(joining.adapter->lastError()));
     QTRY_VERIFY_WITH_TIMEOUT(trusted.network->pendingPairingRequests().size() == 1, 15000);
@@ -149,6 +154,35 @@ private slots:
         QSettings settings;
         settings.clear();
         settings.sync();
+    }
+
+    void pairingCodeFormattingAndNormalization()
+    {
+        MockAppRepository repository;
+        RepositoryAdapter adapter(&repository, QStringLiteral("test"));
+
+        QCOMPARE(adapter.normalizePairingCode(QStringLiteral("12345678")), QStringLiteral("12345678"));
+        QCOMPARE(adapter.normalizePairingCode(QStringLiteral("1234-5678")), QStringLiteral("12345678"));
+        QCOMPARE(adapter.normalizePairingCode(QStringLiteral(" 12 34-56 78 ")), QStringLiteral("12345678"));
+        QCOMPARE(adapter.normalizePairingCode(QStringLiteral("ab12cd34ef56")), QStringLiteral("123456"));
+        QCOMPARE(adapter.normalizePairingCode(QStringLiteral("")), QString());
+
+        QCOMPARE(adapter.formatPairingCode(QStringLiteral("12345678")), QStringLiteral("1234-5678"));
+        QCOMPARE(adapter.formatPairingCode(QStringLiteral("1234-5678")), QStringLiteral("1234-5678"));
+        QCOMPARE(adapter.formatPairingCode(QStringLiteral("1234")), QStringLiteral("1234"));
+        QCOMPARE(adapter.formatPairingCode(QStringLiteral("12345")), QStringLiteral("1234-5"));
+        QCOMPARE(adapter.formatPairingCode(QStringLiteral("1234-56")), QStringLiteral("1234-56"));
+        QCOMPARE(adapter.formatPairingCode(QStringLiteral("123456789")), QStringLiteral("1234-5678"));
+        QCOMPARE(adapter.formatPairingCode(QString()), QString());
+
+        QVERIFY(adapter.isPairingCodeValid(QStringLiteral("1234-5678")));
+        QVERIFY(adapter.isPairingCodeValid(QStringLiteral("12345678")));
+        QVERIFY(!adapter.isPairingCodeValid(QStringLiteral("1234-567")));
+        QVERIFY(!adapter.isPairingCodeValid(QStringLiteral("123456789")));
+        QVERIFY(!adapter.isPairingCodeValid(QStringLiteral("")));
+
+        QCOMPARE(adapter.syncStatus(), QStringLiteral("Локальный режим"));
+        QVERIFY(!adapter.syncStatus().contains(QStringLiteral("offline"), Qt::CaseInsensitive));
     }
 
     void sharedSeedState()
@@ -668,14 +702,24 @@ private slots:
         MockAppRepository repository;
         RepositoryAdapter adapter(&repository, QStringLiteral("test"));
         QCOMPARE(adapter.themeMode(), QStringLiteral("system"));
-        QCOMPARE(adapter.accentColor(), QStringLiteral("#625a9f"));
+        QCOMPARE(adapter.accentColor(), QStringLiteral("#4b3f8f"));
         const QVariantList presets = adapter.accentPresets();
         QVERIFY(presets.size() >= 5 && presets.size() <= 8);
+        const auto luminance = [](const QColor &color) {
+            const auto channel = [](qreal value) {
+                return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * channel(color.redF()) + 0.7152 * channel(color.greenF())
+                + 0.0722 * channel(color.blueF());
+        };
         for (const QVariant &value : presets) {
             const QVariantMap preset = value.toMap();
             QVERIFY(!preset.value(QStringLiteral("name")).toString().isEmpty());
             const QString color = preset.value(QStringLiteral("color")).toString();
             QVERIFY(QRegularExpression(QStringLiteral("^#[0-9a-f]{6}$")).match(color).hasMatch());
+            const qreal contrastWithWhite = 1.05 / (luminance(QColor(color)) + 0.05);
+            QVERIFY2(contrastWithWhite >= 4.5,
+                qPrintable(QStringLiteral("Preset %1 contrast with white is %2").arg(color).arg(contrastWithWhite)));
         }
     }
 
@@ -709,18 +753,18 @@ private slots:
             adapter.setAccentColor(QStringLiteral("#2B6DE8"));
             QCOMPARE(adapter.themeMode(), QStringLiteral("dark"));
             QVERIFY(adapter.effectiveDark());
-            QCOMPARE(adapter.accentColor(), QStringLiteral("#3e6e9e"));
+            QCOMPARE(adapter.accentColor(), QStringLiteral("#1d4f8a"));
             QVERIFY(appearanceSpy.count() >= 2);
 
             QSettings settings;
             QCOMPARE(settings.value(QStringLiteral("appearance/theme_mode")).toString(), QStringLiteral("dark"));
-            QCOMPARE(settings.value(QStringLiteral("appearance/accent_color")).toString(), QStringLiteral("#3e6e9e"));
+            QCOMPARE(settings.value(QStringLiteral("appearance/accent_color")).toString(), QStringLiteral("#1d4f8a"));
         }
         {
             RepositoryAdapter adapter(&repository, QStringLiteral("test"));
             QCOMPARE(adapter.themeMode(), QStringLiteral("dark"));
             QVERIFY(adapter.effectiveDark());
-            QCOMPARE(adapter.accentColor(), QStringLiteral("#3e6e9e"));
+            QCOMPARE(adapter.accentColor(), QStringLiteral("#1d4f8a"));
 
             adapter.setThemeMode(QStringLiteral("light"));
             QVERIFY(!adapter.effectiveDark());
@@ -742,7 +786,7 @@ private slots:
         MockAppRepository repository;
         RepositoryAdapter adapter(&repository, QStringLiteral("test"));
         QCOMPARE(adapter.themeMode(), QStringLiteral("system"));
-        QCOMPARE(adapter.accentColor(), QStringLiteral("#625a9f"));
+        QCOMPARE(adapter.accentColor(), QStringLiteral("#4b3f8f"));
 
         adapter.setThemeMode(QStringLiteral("dark"));
         adapter.setThemeMode(QStringLiteral("invalid"));
@@ -751,8 +795,8 @@ private slots:
         adapter.setAccentColor(QStringLiteral("#12345"));
         adapter.setAccentColor(QStringLiteral("#12345678"));
         adapter.setAccentColor(QStringLiteral("teal"));
-        QCOMPARE(adapter.accentColor(), QStringLiteral("#387d75"));
-        QCOMPARE(settings.value(QStringLiteral("appearance/accent_color")).toString(), QStringLiteral("#387d75"));
+        QCOMPARE(adapter.accentColor(), QStringLiteral("#14655d"));
+        QCOMPARE(settings.value(QStringLiteral("appearance/accent_color")).toString(), QStringLiteral("#14655d"));
     }
 
     void automaticSynchronizationFollowsLocalChanges()

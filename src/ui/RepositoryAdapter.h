@@ -68,7 +68,7 @@ public:
     [[nodiscard]] QVariantList discoveredDevices() const;
     [[nodiscard]] QVariantList pairingRequests() const;
     [[nodiscard]] QVariantList conflicts() const;
-    [[nodiscard]] QString pairingCode() const { return m_pairingCode; }
+    [[nodiscard]] QString pairingCode() const;
     [[nodiscard]] QString syncStatus() const;
     [[nodiscard]] bool networkRunning() const;
     [[nodiscard]] bool synchronizing() const { return !m_activeSynchronizations.isEmpty(); }
@@ -133,6 +133,9 @@ public:
     Q_INVOKABLE bool beginPairing();
     Q_INVOKABLE void cancelPairing();
     Q_INVOKABLE bool requestPairing(const QString &deviceId, const QString &code);
+    Q_INVOKABLE QString normalizePairingCode(const QString &code) const;
+    Q_INVOKABLE QString formatPairingCode(const QString &code) const;
+    Q_INVOKABLE bool isPairingCodeValid(const QString &code) const;
     Q_INVOKABLE bool confirmPairing(const QString &deviceId, bool accepted);
     Q_INVOKABLE bool startNetwork();
     Q_INVOKABLE void shutdown();
@@ -196,7 +199,7 @@ private:
     bool m_showCompleted = false;
     QString m_themeMode = QStringLiteral("system");
     bool m_effectiveDark = false;
-    QString m_accentColor = QStringLiteral("#625a9f");
+    QString m_accentColor = QStringLiteral("#4b3f8f");
     int m_revision = 0;
     Device m_currentDevice;
     QVector<Notification> m_notifications;

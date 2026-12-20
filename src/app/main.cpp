@@ -3,6 +3,7 @@
 #include "platform/AndroidGestures.h"
 #include "platform/DatePicker.h"
 #include "platform/InputFocusFilter.h"
+#include "platform/NetworkInfo.h"
 #include "platform/SystemBars.h"
 #include "ui/RepositoryAdapter.h"
 
@@ -86,7 +87,7 @@ int main(int argc, char *argv[])
     // Первичная окраска системных полос Android до загрузки QML,
     // чтобы не было белой вспышки; дальше цвета догоняет Main.qml.
     systemBars.apply(repositoryAdapter.accentColor(),
-        repositoryAdapter.effectiveDark() ? QStringLiteral("#111318") : QStringLiteral("#f4f5f7"),
+        repositoryAdapter.effectiveDark() ? QStringLiteral("#0f1116") : QStringLiteral("#eef0f4"),
         false, !repositoryAdapter.effectiveDark());
 
     ThatDoIt::AndroidGestures androidGestures;
@@ -94,12 +95,14 @@ int main(int argc, char *argv[])
     ThatDoIt::InputFocusFilter inputFocusFilter;
     app.installEventFilter(&inputFocusFilter);
     ThatDoIt::DatePicker datePicker;
+    ThatDoIt::NetworkInfo networkInfo;
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("appRepository"), &repositoryAdapter);
     engine.rootContext()->setContextProperty(QStringLiteral("systemBars"), &systemBars);
     engine.rootContext()->setContextProperty(QStringLiteral("androidGestures"), &androidGestures);
     engine.rootContext()->setContextProperty(QStringLiteral("datePicker"), &datePicker);
+    engine.rootContext()->setContextProperty(QStringLiteral("networkInfo"), &networkInfo);
     QObject::connect(&app, &QCoreApplication::aboutToQuit,
         &repositoryAdapter, &ThatDoIt::RepositoryAdapter::shutdown);
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreated,

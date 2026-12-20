@@ -7,6 +7,7 @@ add_library(thatdoit_platform STATIC
     DeviceName.h
     ImagePicker.h
     InputFocusFilter.h
+    NetworkInfo.h
     SelfSignedCertificate.h
     SystemBars.h
     SystemTheme.h
@@ -15,6 +16,7 @@ add_library(thatdoit_platform STATIC
     DeviceName.cpp
     ImagePicker.cpp
     InputFocusFilter.cpp
+    NetworkInfo.cpp
     SelfSignedCertificate.cpp
     SystemBars.cpp
     SystemTheme.cpp
@@ -33,5 +35,5 @@ target_link_libraries(thatdoit_platform PUBLIC
 )
 
 if(WIN32)
-    target_link_libraries(thatdoit_platform PRIVATE ncrypt)
+    target_link_libraries(thatdoit_platform PRIVATE ncrypt wlanapi)
 endif()

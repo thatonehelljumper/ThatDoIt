@@ -105,6 +105,7 @@ if(ANDROID)
     )
     set_property(TARGET ThatDoIt APPEND PROPERTY LINK_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/android/src/org/qtproject/example/ThatDoIt/DatePicker.java"
+        "${CMAKE_CURRENT_SOURCE_DIR}/android/src/org/qtproject/example/ThatDoIt/WifiSsid.java"
         "${CMAKE_CURRENT_SOURCE_DIR}/android/src/org/qtproject/qt/android/ThatDoItActivity.java"
     )
 endif()

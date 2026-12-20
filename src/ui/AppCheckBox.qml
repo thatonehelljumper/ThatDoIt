@@ -4,52 +4,47 @@ import QtQuick.Controls
 CheckBox {
     id: control
 
-    spacing: 8
-    padding: 2
-    // Зона касания не меньше 44×44 (удобно попадать пальцем),
-    // визуальный квадрат остаётся компактным (20×20, по центру высоты).
-    implicitHeight: 44
-    implicitWidth: control.text.length > 0 ? implicitContentWidth + leftPadding + rightPadding : 44
+    spacing: 10
+    padding: 0
+    // Зона касания 48×48 по центру визуального квадрата (22×22).
+    implicitWidth: 48 + (control.text.length > 0 ? control.spacing + implicitContentWidth : 0)
+    implicitHeight: 48
     font.pixelSize: 14
     hoverEnabled: true
     Accessible.name: text
 
-    // Активация только чистым тапом: зажатие с уводом пальца
-    // (свайп/прокрутка) не переключает чекбокс и не оставляет
-    // подсветки по зажатию.
-    AppTapHandler {
-        enabled: Theme.isTouch && control.enabled
-        gesturePolicy: TapHandler.DragWithinBounds
-        onTapped: {
-            if (slopExceeded) return
-            control.click()
-        }
-    }
+    // Переключение только штатным обработчиком CheckBox (см. AppSwitch).
+    indicator: Item {
+        id: indicatorBox
+        width: 48
+        height: 48
+        x: 0
+        y: (control.height - height) / 2
 
-    indicator: Rectangle {
-        x: control.text.length > 0 ? control.leftPadding : (control.width - width) / 2
-        y: control.topPadding + (control.availableHeight - height) / 2
-        width: 20
-        height: 20
-        radius: 6
-        color: !control.enabled ? Theme.surfaceMuted
-            : control.checked ? (control.down ? Theme.accentHover : Theme.accent)
-            : (control.hovered ? Theme.surfaceMuted : Theme.surface)
-        border.width: control.activeFocus ? 2 : (control.checked ? 0 : 1)
-        border.color: control.activeFocus ? Theme.accent : (control.hovered ? Theme.textMuted : Theme.border)
-
-        Text {
+        Rectangle {
             anchors.centerIn: parent
-            text: "✓"
-            visible: control.checked
-            color: Theme.accentForeground
-            font.pixelSize: 14
-            font.bold: true
+            width: 22
+            height: 22
+            radius: 6
+            color: !control.enabled ? Theme.surfaceMuted
+                : control.checked ? (control.down ? Theme.accentHover : Theme.accent)
+                : (control.hovered && !Theme.isTouch ? Theme.surfaceMuted : Theme.surface)
+            border.width: control.activeFocus ? 2 : (control.checked ? 0 : 1)
+            border.color: control.activeFocus ? Theme.accent : (control.hovered ? Theme.textMuted : Theme.border)
+
+            Text {
+                anchors.centerIn: parent
+                text: "✓"
+                visible: control.checked
+                color: Theme.accentForeground
+                font.pixelSize: 15
+                font.bold: true
+            }
         }
     }
 
     contentItem: Text {
-        leftPadding: control.text.length > 0 ? control.indicator.width + control.spacing : 0
+        leftPadding: control.text.length > 0 ? indicatorBox.width + control.spacing : 0
         text: control.text
         color: control.enabled ? Theme.text : Theme.textFaint
         font.family: control.font.family

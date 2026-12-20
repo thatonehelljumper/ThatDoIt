@@ -381,7 +381,9 @@ ApplicationWindow {
                         PlannerView {
                             onDayRequested: function(spaceId, dateIso) { window.openDay(spaceId, dateIso) }
                         }
-                        DevicesView {}
+                        DevicesView {
+                            screenActive: window.currentPage === "devices"
+                        }
                         SettingsView {}
                         ConflictView {
                             objectName: "conflictView"
@@ -447,8 +449,7 @@ ApplicationWindow {
             id: swipeDrag
             objectName: "swipeDrag"
             acceptedDevices: PointerDevice.TouchScreen
-            enabled: (navigationDrawer.interactive || historyDrawer.interactive)
-                && !navigationDrawer.settling && !historyDrawer.settling
+            enabled: navigationDrawer.interactive || historyDrawer.interactive
             target: null
             yAxis.enabled: false
             dragThreshold: swipeOverlay.touchSlop
@@ -456,15 +457,20 @@ ApplicationWindow {
             onActiveChanged: {
                 if (active) {
                     const dx = centroid.scenePosition.x - centroid.scenePressPosition.x
-                    if (historyDrawer.position > 0.5)
+                    // Если панель движется или уже приоткрыта, перехватываем именно её:
+                    // обратный свайп в любой фазе доводки разворачивает её без смены цели.
+                    if (historyDrawer.settling || historyDrawer.position > 0)
                         swipeOverlay.swipeTarget = historyDrawer
-                    else if (navigationDrawer.position > 0.5)
+                    else if (navigationDrawer.settling || navigationDrawer.position > 0)
                         swipeOverlay.swipeTarget = navigationDrawer
+                    else if (dx > 0)
+                        swipeOverlay.swipeTarget = navigationDrawer.interactive ? navigationDrawer : null
                     else
-                        swipeOverlay.swipeTarget = dx > 0 ? navigationDrawer
-                            : (historyDrawer.interactive ? historyDrawer : null)
+                        swipeOverlay.swipeTarget = historyDrawer.interactive ? historyDrawer : null
                     if (swipeOverlay.swipeTarget) {
-                        swipeOverlay.swipeTarget.beginDrag(centroid.scenePressPosition.x)
+                        // Отсчёт от текущей позиции пальца на момент захвата: порог slop
+                        // уже пройден, и повторный учёт scenePressPosition дал бы скачок.
+                        swipeOverlay.swipeTarget.beginDrag(centroid.scenePosition.x)
                         swipeOverlay.swipeTarget.updateDrag(centroid.scenePosition.x)
                     }
                 } else if (swipeOverlay.swipeTarget) {
@@ -652,7 +658,7 @@ ApplicationWindow {
         contentItem: ColumnLayout {
             spacing: 12
             Text {
-                text: qsTr("Категория «%1» и её записи будут скрыты как удалённые. Для общей категории удаление синхронизируется с другими устройствами. Это действие не удаляет встроенный ежедневник.")
+                text: qsTr("Категория «%1» и её задачи будут скрыты как удалённые. Для общей категории удаление синхронизируется с другими устройствами. Это действие не удаляет встроенный ежедневник.")
                     .arg(deleteCategoryDialog.spaceName)
                 color: Theme.text
                 wrapMode: Text.Wrap
@@ -697,7 +703,7 @@ ApplicationWindow {
             Text {
                 id: errorText
                 text: appRepository.lastError
-                color: Theme.danger
+                color: Theme.dangerText
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
             }

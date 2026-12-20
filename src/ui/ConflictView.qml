@@ -105,7 +105,7 @@ Item {
                         spacing: 12
                         Text {
                             text: qsTr("Версия %1").arg(index + 1)
-                            color: Theme.accent
+                            color: Theme.accentText
                             font.pixelSize: 13
                             font.bold: true
                         }

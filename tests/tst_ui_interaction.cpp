@@ -2,10 +2,12 @@
 #include "ui/RepositoryAdapter.h"
 #include "platform/AndroidGestures.h"
 #include "platform/InputFocusFilter.h"
+#include "platform/NetworkInfo.h"
 #include "platform/SystemBars.h"
 
 #include <QGuiApplication>
 #include <QPointingDevice>
+#include <QScreen>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -14,8 +16,10 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QWheelEvent>
+#include <QtMath>
 #include <QtTest>
 
+#include <cmath>
 #include <memory>
 
 // QPA-заголовки не входят в бинарную поставку Qt для Windows, поэтому
@@ -30,6 +34,39 @@ QT_END_NAMESPACE
 
 using namespace ThatDoIt;
 
+class FakeNetworkInfo final : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QString wifiSsid READ wifiSsid WRITE setWifiSsid NOTIFY wifiSsidChanged)
+
+public:
+    using QObject::QObject;
+
+    [[nodiscard]] QString wifiSsid() const { return m_ssid; }
+    void setWifiSsid(const QString &value)
+    {
+        if (m_ssid == value)
+            return;
+        m_ssid = value;
+        emit wifiSsidChanged();
+    }
+
+    Q_INVOKABLE void refresh(bool requestPermission = false)
+    {
+        ++refreshCount;
+        lastRequestedPermission = requestPermission;
+    }
+
+    int refreshCount = 0;
+    bool lastRequestedPermission = false;
+
+signals:
+    void wifiSsidChanged();
+
+private:
+    QString m_ssid;
+};
+
 class UiInteractionTest final : public QObject
 {
     Q_OBJECT
@@ -40,6 +77,7 @@ class UiInteractionTest final : public QObject
     std::unique_ptr<SystemBars> m_systemBars;
     std::unique_ptr<AndroidGestures> m_androidGestures;
     std::unique_ptr<InputFocusFilter> m_inputFocusFilter;
+    std::unique_ptr<NetworkInfo> m_networkInfo;
     std::unique_ptr<QQmlApplicationEngine> m_engine;
     QQuickWindow *m_window = nullptr;
     QPointingDevice m_touchScreen{
@@ -91,11 +129,13 @@ class UiInteractionTest final : public QObject
         m_systemBars = std::make_unique<SystemBars>();
         m_androidGestures = std::make_unique<AndroidGestures>();
         m_inputFocusFilter = std::make_unique<InputFocusFilter>();
+        m_networkInfo = std::make_unique<NetworkInfo>();
         QGuiApplication::instance()->installEventFilter(m_inputFocusFilter.get());
         m_engine = std::make_unique<QQmlApplicationEngine>();
         m_engine->rootContext()->setContextProperty(QStringLiteral("appRepository"), m_adapter.get());
         m_engine->rootContext()->setContextProperty(QStringLiteral("systemBars"), m_systemBars.get());
         m_engine->rootContext()->setContextProperty(QStringLiteral("androidGestures"), m_androidGestures.get());
+        m_engine->rootContext()->setContextProperty(QStringLiteral("networkInfo"), m_networkInfo.get());
         m_engine->load(QUrl(QStringLiteral("qrc:/qt/qml/ThatDoIt/Main.qml")));
         QVERIFY(!m_engine->rootObjects().isEmpty());
         m_window = qobject_cast<QQuickWindow *>(m_engine->rootObjects().constFirst());
@@ -202,11 +242,27 @@ ApplicationWindow {
         m_inputFocusFilter.reset();
         m_window = nullptr;
         m_engine.reset();
+        m_networkInfo.reset();
         m_androidGestures.reset();
         m_systemBars.reset();
         m_adapter.reset();
         m_repository.reset();
         QCoreApplication::processEvents();
+    }
+
+    static bool sceneContainsText(QQuickItem *item, const QString &needle)
+    {
+        if (!item)
+            return false;
+        const QVariant textValue = item->property("text");
+        if (textValue.isValid()
+            && textValue.toString().contains(needle, Qt::CaseInsensitive))
+            return true;
+        for (QQuickItem *child : item->childItems()) {
+            if (sceneContainsText(child, needle))
+                return true;
+        }
+        return false;
     }
 
     void enableAndroidSwipe(QObject *drawer)
@@ -636,59 +692,339 @@ ApplicationWindow {
         QTRY_VERIFY(!m_androidGestures->backEnabled());
     }
 
-    void touchFlickOpensAndClosesNavigationQuickly()
+    void drawerDragInterruptsSettleWithoutJump()
     {
         loadMain();
         auto *drawer = m_window->findChild<QObject *>(QStringLiteral("navigationDrawer"));
         QVERIFY(drawer);
         enableAndroidSwipe(drawer);
-        discoverTouchScreen(QPoint(250, 29));
 
-        auto flick = [this](const QPoint &start, int dx) {
-            auto sequence = QTest::touchEvent(m_window, &m_touchScreen, false);
-            sequence.press(0, start);
-            sequence.commit();
-            for (int step = 1; step <= 4; ++step) {
-                sequence.move(0, start + QPoint(step * dx / 4, 0));
-                sequence.commit();
-                QTest::qWait(10);
-            }
-            sequence.release(0, start + QPoint(dx, 0));
-            sequence.commit();
+        auto *theme = m_engine->singletonInstance<QObject *>(QStringLiteral("ThatDoIt"), QStringLiteral("Theme"));
+        QVERIFY(theme != nullptr);
+        QVERIFY(theme->property("swipeSettleDuration").toInt() >= 140);
+        QVERIFY(theme->property("swipeSettleMaxDuration").toInt() <= 200);
+
+        const auto invokeReal = [drawer](const char *method, double argument) {
+            QVariant value = argument;
+            return QMetaObject::invokeMethod(drawer, method, Qt::DirectConnection,
+                QGenericArgument("QVariant", &value));
         };
 
-        // Короткий флик вправо (< 40% ширины) открывает меню.
-        const int menuWidth = drawer->property("drawerWidth").toReal();
-        flick(QPoint(120, 320), 30);
+        // Перехват доводки открытия сразу после её старта: позиция в момент beginDrag не скачет.
+        drawer->setProperty("position", 0.45);
+        QVariant dragStart = 100.0;
+        QVERIFY(QMetaObject::invokeMethod(drawer, "beginDrag", Qt::DirectConnection,
+            QGenericArgument("QVariant", &dragStart)));
+        QVariant dragTo = 100.0 + drawer->property("drawerWidth").toReal() * 0.1;
+        QVERIFY(QMetaObject::invokeMethod(drawer, "updateDrag", Qt::DirectConnection,
+            QGenericArgument("QVariant", &dragTo)));
+        QVariant velocity = 0.0;
+        QVERIFY(QMetaObject::invokeMethod(drawer, "endDrag", Qt::DirectConnection,
+            QGenericArgument("QVariant", &dragTo), QGenericArgument("QVariant", &velocity)));
+        QVERIFY(drawer->property("settling").toBool());
+        const qreal beforeGrab = drawer->property("position").toReal();
+        QVERIFY(beforeGrab > 0.3 && beforeGrab < 0.75);
+        QVERIFY(invokeReal("beginDrag", 250.0));
+        QCOMPARE(drawer->property("position").toReal(), beforeGrab);
+        QVERIFY(!drawer->property("settling").toBool());
+        QVERIFY(drawer->property("dragInProgress").toBool());
+
+        // Обратное движение из середины: панель едет за пальцем без отскока к старой цели.
+        const qreal width = drawer->property("drawerWidth").toReal();
+        QVariant x = 250.0 - width * 0.15;
+        QVERIFY(QMetaObject::invokeMethod(drawer, "updateDrag", Qt::DirectConnection,
+            QGenericArgument("QVariant", &x)));
+        const qreal afterReverse = beforeGrab - 0.15;
+        QVERIFY(qAbs(drawer->property("position").toReal() - afterReverse) < 0.001);
+
+        QVariant endX = x;
+        velocity = -1500.0;
+        QVERIFY(QMetaObject::invokeMethod(drawer, "endDrag", Qt::DirectConnection,
+            QGenericArgument("QVariant", &endX), QGenericArgument("QVariant", &velocity)));
+        QTRY_VERIFY(!drawer->property("settling").toBool());
+        QCOMPARE(drawer->property("position").toReal(), 0.0);
+
+        // Перехват доводки закрытия и реверс в обратную сторону.
+        QVERIFY(QMetaObject::invokeMethod(drawer, "open"));
+        QTRY_VERIFY(drawer->property("opened").toBool());
+        drawer->setProperty("position", 0.75);
+        QVERIFY(QMetaObject::invokeMethod(drawer, "close"));
+        QVERIFY(drawer->property("settling").toBool());
+        const qreal closeBeforeGrab = drawer->property("position").toReal();
+        QVERIFY(invokeReal("beginDrag", 120.0));
+        QCOMPARE(drawer->property("position").toReal(), closeBeforeGrab);
+        x = 120.0 + width * 0.15;
+        QVERIFY(QMetaObject::invokeMethod(drawer, "updateDrag", Qt::DirectConnection,
+            QGenericArgument("QVariant", &x)));
+        QVERIFY(drawer->property("position").toReal() > closeBeforeGrab);
+        endX = x;
+        velocity = 1500.0;
+        QVERIFY(QMetaObject::invokeMethod(drawer, "endDrag", Qt::DirectConnection,
+            QGenericArgument("QVariant", &endX), QGenericArgument("QVariant", &velocity)));
         QTRY_VERIFY(drawer->property("opened").toBool());
         QTRY_VERIFY(!drawer->property("settling").toBool());
+        QCOMPARE(drawer->property("position").toReal(), 1.0);
+    }
 
-        // Такой же короткий флик влево (< 40% ширины) закрывает меню.
-        flick(QPoint(int(menuWidth) - 30, 320), -30);
+    static QQuickItem *findTextItem(QQuickItem *item, const QString &text)
+    {
+        if (!item)
+            return nullptr;
+        const QVariant value = item->property("text");
+        if (value.isValid() && value.toString() == text)
+            return item;
+        for (QQuickItem *child : item->childItems()) {
+            if (auto *found = findTextItem(child, text))
+                return found;
+        }
+        return nullptr;
+    }
+
+    static QQuickItem *findTextItemPrefix(QQuickItem *item, const QString &prefix)
+    {
+        if (!item)
+            return nullptr;
+        const QVariant value = item->property("text");
+        if (value.isValid() && value.toString().startsWith(prefix))
+            return item;
+        for (QQuickItem *child : item->childItems()) {
+            if (auto *found = findTextItemPrefix(child, prefix))
+                return found;
+        }
+        return nullptr;
+    }
+
+    static QRectF sceneRectOf(QQuickItem *item)
+    {
+        return item->mapRectToScene(item->boundingRect());
+    }
+
+    void narrowScreensKeepHeadersWithinBounds()
+    {
+        loadMain();
+        // Эмулируем ширину 360 dp: физическая плотность экрана тестовой машины
+        // отличается от телефона, поэтому переводим dp в пиксели окна.
+        const qreal density = QGuiApplication::primaryScreen()->physicalDotsPerInch() / 25.4;
+        const int narrowWidth = qCeil(360 * density);
+        m_window->resize(narrowWidth, qCeil(640 * density));
+        QVERIFY(QTest::qWaitForWindowExposed(m_window));
+        QQuickItem *contentItem = m_window->contentItem();
+
+        // Главная: заголовок «Ближайшие записи» сжимается и не залезает под кнопку.
+        auto *heading = findTextItem(contentItem, QStringLiteral("Ближайшие записи"));
+        QVERIFY(heading != nullptr);
+        auto *addButton = findTextItem(contentItem, QStringLiteral("+ Добавить задачу"));
+        QVERIFY(addButton != nullptr);
+        QVERIFY2(sceneRectOf(heading).right() <= sceneRectOf(addButton).left() + 1.0,
+            qPrintable(QStringLiteral("headingRight=%1 buttonLeft=%2")
+                .arg(sceneRectOf(heading).right()).arg(sceneRectOf(addButton).left())));
+        QVERIFY(sceneRectOf(heading).right() <= m_window->width() - 8 * density);
+        QVERIFY(sceneRectOf(addButton).right() <= m_window->width() - 8 * density);
+
+        // Ежедневник: подзаголовок синхронизации переносится, счётчик не обрезается.
+        m_window->setProperty("currentPage", QStringLiteral("diary"));
+        QTest::qWait(150);
+        auto *subtitle = findTextItem(contentItem,
+            QStringLiteral("Синхронизируется между вашими устройствами"));
+        QVERIFY(subtitle != nullptr);
+        QVERIFY2(sceneRectOf(subtitle).right() <= m_window->width() - 16 * density,
+            qPrintable(QStringLiteral("subtitleRight=%1 window=%2")
+                .arg(sceneRectOf(subtitle).right()).arg(m_window->width())));
+        QQuickItem *summary = findTextItemPrefix(contentItem, QStringLiteral("Выполнено "));
+        QVERIFY(summary != nullptr);
+        QVERIFY2(sceneRectOf(summary).right() <= m_window->width() - 16 * density,
+            qPrintable(QStringLiteral("summaryRight=%1 window=%2")
+                .arg(sceneRectOf(summary).right()).arg(m_window->width())));
+    }
+
+    void flickCommitsByDistanceAndVelocity()
+    {
+        loadMain();
+        auto *drawer = m_window->findChild<QObject *>(QStringLiteral("navigationDrawer"));
+        QVERIFY(drawer);
+        enableAndroidSwipe(drawer);
+
+        const auto invoke = [drawer](const char *method, double argument) {
+            QVariant value = argument;
+            return QMetaObject::invokeMethod(drawer, method, Qt::DirectConnection,
+                QGenericArgument("QVariant", &value));
+        };
+        const auto endDrag = [drawer](double sceneX, double velocityX) {
+            QVariant endX = sceneX;
+            QVariant velocity = velocityX;
+            return QMetaObject::invokeMethod(drawer, "endDrag", Qt::DirectConnection,
+                QGenericArgument("QVariant", &endX), QGenericArgument("QVariant", &velocity));
+        };
+        const double dpScale = drawer->property("dpScale").toReal();
+        QVERIFY(dpScale > 0.0);
+        const double menuWidth = drawer->property("drawerWidth").toReal();
+        QVERIFY(menuWidth > 60.0);
+        // Короткий флик (< 40% ширины панели): направление решает скорость отрыва.
+        const double flickPx = menuWidth * 0.14;
+        const double flickVelocity = 1500.0; // px/с, больше Theme.swipeFlickVelocityDp
+
+        // Флик вправо открывает меню.
+        QVERIFY(invoke("beginDrag", 120.0));
+        QVERIFY(invoke("updateDrag", 120.0 + flickPx));
+        QVERIFY(endDrag(120.0 + flickPx, flickVelocity));
+        QTRY_VERIFY(drawer->property("opened").toBool());
+        QTRY_VERIFY(!drawer->property("settling").toBool());
+        QCOMPARE(drawer->property("position").toReal(), 1.0);
+
+        // Симметричный короткий флик влево по открытой панели закрывает её.
+        const double closeStart = menuWidth - 30.0;
+        QVERIFY(invoke("beginDrag", closeStart));
+        QVERIFY(invoke("updateDrag", closeStart - flickPx));
+        QVERIFY(endDrag(closeStart - flickPx, -flickVelocity));
         QTRY_VERIFY(!drawer->property("opened").toBool());
         QTRY_VERIFY(!drawer->property("settling").toBool());
         QCOMPARE(drawer->property("position").toReal(), 0.0);
     }
 
-    void drawerSwipeLockedDuringAnimation()
+    void touchSwipeInterruptsSettleWithReverseGesture()
     {
         loadMain();
         auto *drawer = m_window->findChild<QObject *>(QStringLiteral("navigationDrawer"));
-        QVERIFY(drawer);
+        auto *history = m_window->findChild<QObject *>(QStringLiteral("historyDrawer"));
+        auto *swipeDrag = m_window->findChild<QObject *>(QStringLiteral("swipeDrag"));
+        auto *swipeOverlay = m_window->findChild<QObject *>(QStringLiteral("swipeOverlay"));
+        QVERIFY(drawer && history && swipeDrag && swipeOverlay);
         enableAndroidSwipe(drawer);
+        discoverTouchScreen(QPoint(250, 29));
 
-        // Свайп во время анимации доводки не запускает второй жест.
-        QVERIFY(QMetaObject::invokeMethod(drawer, "open"));
-        QTRY_VERIFY(drawer->property("settling").toBool());
-        dragTouchSlow(m_window, QPoint(180, 250), QPoint(8, 250), 3);
+        const int menuWidth = drawer->property("drawerWidth").toReal();
+        QVERIFY(menuWidth > 60);
+
+        // Меню закрывается с небольшой позиции (< 0.5), и в этот момент
+        // пользователь тут же свайпает вправо, чтобы снова его открыть.
+        drawer->setProperty("position", 0.25);
+        QVERIFY(QMetaObject::invokeMethod(drawer, "close"));
+        QVERIFY(drawer->property("settling").toBool());
+        const qreal releasePosition = drawer->property("position").toReal();
+        QVERIFY(releasePosition > 0.05 && releasePosition < 0.45);
+
+        auto reverse = QTest::touchEvent(m_window, &m_touchScreen, false);
+        reverse.press(0, QPoint(60, 300));
+        reverse.commit();
+        QTest::qWait(15);
+        bool grabbedDuringSettle = false;
+        bool targetWasNavigation = false;
+        qreal previousPosition = drawer->property("position").toReal();
+        bool monotonicAfterGrab = true;
+        for (int x = 75; x <= 60 + menuWidth; x += 15) {
+            reverse.move(0, QPoint(x, 300));
+            reverse.commit();
+            QTest::qWait(12);
+            if (swipeDrag->property("active").toBool()) {
+                if (!grabbedDuringSettle)
+                    grabbedDuringSettle = true;
+                if (swipeOverlay->property("swipeTarget").value<QObject *>() == drawer)
+                    targetWasNavigation = true;
+                const qreal nowPosition = drawer->property("position").toReal();
+                if (nowPosition < previousPosition - 0.02)
+                    monotonicAfterGrab = false;
+                previousPosition = nowPosition;
+            }
+        }
+        reverse.release(0, QPoint(60 + menuWidth, 300));
+        reverse.commit();
+
+        QVERIFY(grabbedDuringSettle);
+        QVERIFY(targetWasNavigation);
+        QVERIFY(monotonicAfterGrab);
         QTRY_VERIFY(!drawer->property("settling").toBool());
         QCOMPARE(drawer->property("position").toReal(), 1.0);
+        QCOMPARE(history->property("position").toReal(), 0.0);
+        QCOMPARE(m_window->property("currentPage").toString(), QStringLiteral("home"));
+    }
 
-        QVERIFY(QMetaObject::invokeMethod(drawer, "close"));
-        QTRY_VERIFY(drawer->property("settling").toBool());
-        dragTouchSlow(m_window, QPoint(8, 250), QPoint(200, 250), 3);
-        QTRY_VERIFY(!drawer->property("settling").toBool());
-        QCOMPARE(drawer->property("position").toReal(), 0.0);
+    void devicesTextsSsidAndPairingCodeMask()
+    {
+        loadMain();
+        m_window->setProperty("currentPage", QStringLiteral("devices"));
+        auto *header = m_window->findChild<QQuickItem *>(QStringLiteral("discoveredHeaderText"));
+        QVERIFY(header != nullptr);
+        const QString initialTitle = header->property("text").toString();
+        QVERIFY(initialTitle == QStringLiteral("Обнаружено в локальной сети")
+            || initialTitle.startsWith(QStringLiteral("Обнаружено в Wi-Fi «")));
+
+        FakeNetworkInfo fakeNetworkInfo;
+        fakeNetworkInfo.setWifiSsid(QStringLiteral("HomeNet"));
+        m_engine->rootContext()->setContextProperty(QStringLiteral("networkInfo"), &fakeNetworkInfo);
+        QTRY_COMPARE(header->property("text").toString(), QStringLiteral("Обнаружено в Wi-Fi «HomeNet»"));
+        QVERIFY(fakeNetworkInfo.refreshCount > 0);
+        fakeNetworkInfo.setWifiSsid(QString());
+        QTRY_COMPARE(header->property("text").toString(), QStringLiteral("Обнаружено в локальной сети"));
+        m_engine->rootContext()->setContextProperty(QStringLiteral("networkInfo"), m_networkInfo.get());
+
+        QQuickItem *contentItem = m_window->contentItem();
+        QVERIFY(!sceneContainsText(contentItem, QStringLiteral("Доступных узлов пока нет")));
+        QVERIFY(!sceneContainsText(contentItem, QStringLiteral("offline")));
+        m_window->setProperty("currentPage", QStringLiteral("settings"));
+        QTest::qWait(30);
+        QVERIFY(!sceneContainsText(contentItem, QStringLiteral("Сейчас в системе")));
+        m_window->setProperty("currentPage", QStringLiteral("home"));
+        QTest::qWait(30);
+        QVERIFY(!sceneContainsText(contentItem, QStringLiteral("вот ваши планы на сегодня")));
+        m_window->setProperty("currentPage", QStringLiteral("notifications"));
+        QTest::qWait(30);
+        QVERIFY(!sceneContainsText(contentItem, QStringLiteral("Здесь появляются")));
+        m_window->setProperty("currentPage", QStringLiteral("planner"));
+        QTest::qWait(30);
+        QVERIFY(sceneContainsText(contentItem, QStringLiteral("Планируйте записи на прошедшие, текущие и будущие даты.")));
+        QVERIFY(!sceneContainsText(contentItem, QStringLiteral("Здесь отображаются те же данные")));
+        m_window->setProperty("currentPage", QStringLiteral("devices"));
+        QTest::qWait(30);
+
+        auto *dialog = m_window->findChild<QObject *>(QStringLiteral("pairingDialog"));
+        auto *field = m_window->findChild<QQuickItem *>(QStringLiteral("pairingCodeField"));
+        auto *acceptButton = m_window->findChild<QQuickItem *>(QStringLiteral("pairingAcceptButton"));
+        QVERIFY(dialog && field && acceptButton);
+        QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        field->setFocus(true, Qt::TabFocusReason);
+        QTRY_VERIFY(field->property("activeFocus").toBool());
+        QVERIFY(!acceptButton->property("enabled").toBool());
+        QCOMPARE(field->property("placeholderText").toString(), QStringLiteral("0000-0000"));
+
+        for (int digit = 1; digit <= 8; ++digit) {
+            QTest::keyClick(m_window, Qt::Key_0 + digit);
+            QTest::qWait(10);
+            if (digit == 4)
+                QCOMPARE(field->property("text").toString(), QStringLiteral("1234"));
+            if (digit == 5)
+                QCOMPARE(field->property("text").toString(), QStringLiteral("1234-5"));
+        }
+        QTRY_COMPARE(field->property("text").toString(), QStringLiteral("1234-5678"));
+        QTRY_COMPARE(field->property("cursorPosition").toInt(), 9);
+        QVERIFY(acceptButton->property("enabled").toBool());
+
+        QTest::keyClick(m_window, Qt::Key_Backspace);
+        QTRY_COMPARE(field->property("text").toString(), QStringLiteral("1234-567"));
+        QVERIFY(!acceptButton->property("enabled").toBool());
+
+        field->setProperty("cursorPosition", 5);
+        QTest::keyClick(m_window, Qt::Key_Backspace);
+        QTRY_COMPARE(field->property("text").toString(), QStringLiteral("1235-67"));
+        QTRY_COMPARE(field->property("cursorPosition").toInt(), 3);
+
+        QTest::keyClick(m_window, Qt::Key_9);
+        QTRY_COMPARE(field->property("text").toString(), QStringLiteral("1239-567"));
+        QTRY_COMPARE(field->property("cursorPosition").toInt(), 5);
+
+        // Вставка с тире и без тире приводится к одному виду.
+        field->setProperty("text", QStringLiteral("8765-4321"));
+        QTRY_COMPARE(field->property("text").toString(), QStringLiteral("8765-4321"));
+        QVERIFY(acceptButton->property("enabled").toBool());
+        field->setProperty("text", QStringLiteral("11223344"));
+        QTRY_COMPARE(field->property("text").toString(), QStringLiteral("1122-3344"));
+        QVERIFY(acceptButton->property("enabled").toBool());
+        field->setProperty("text", QStringLiteral("12-34"));
+        QTRY_COMPARE(field->property("text").toString(), QStringLiteral("1234"));
+        QVERIFY(!acceptButton->property("enabled").toBool());
+
+        QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+        QTRY_VERIFY(!dialog->property("opened").toBool());
     }
 
     void devicesWheelTouchpadAndMouseDrag()
@@ -1159,6 +1495,229 @@ ApplicationWindow {
         QCOMPARE(m_window->property("currentPage").toString(), QStringLiteral("home"));
         QTest::keyClick(m_window, Qt::Key_Back);
         QTRY_VERIFY(!m_window->isVisible());
+    }
+
+    void switchGeometryAndSingleTap()
+    {
+        QQmlApplicationEngine engine;
+        engine.loadData(R"QML(
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import ThatDoIt
+
+ApplicationWindow {
+    id: window
+    width: 360
+    height: 320
+    visible: true
+    color: Theme.window
+    property int switchClicks: 0
+    property int checkClicks: 0
+
+    AppFlickable {
+        anchors.fill: parent
+        contentHeight: 700
+
+        ColumnLayout {
+            width: parent.width
+            height: 700
+
+            RowLayout {
+                x: 16
+                y: 16
+                width: 328
+                AppSwitch {
+                    id: bareSwitch
+                    objectName: "bareSwitch"
+                    onClicked: window.switchClicks++
+                }
+                AppCheckBox {
+                    id: labeledCheck
+                    objectName: "labeledCheck"
+                    text: "Показать выполненные"
+                    Layout.fillWidth: true
+                    onClicked: window.checkClicks++
+                }
+            }
+            AppSwitch {
+                id: labeledSwitch
+                objectName: "labeledSwitch"
+                x: 16
+                y: 80
+                text: "Синхронизация"
+                onClicked: window.switchClicks++
+            }
+            Rectangle {
+                objectName: "scrollArea"
+                x: 16
+                y: 150
+                width: 328
+                height: 520
+                color: Theme.surfaceMuted
+            }
+        }
+    }
+
+    Item {
+        anchors.fill: parent
+        TapHandler {
+            acceptedDevices: PointerDevice.TouchScreen
+            onPressedChanged: {
+                if (pressed && Theme.touchPointer === null && point.device !== null)
+                    Theme.touchPointer = point.device
+            }
+        }
+    }
+}
+)QML", QUrl(QStringLiteral("qrc:/qt/qml/ThatDoIt/SwitchFixture.qml")));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+        QVERIFY(window != nullptr);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto *bareSwitch = window->findChild<QQuickItem *>(QStringLiteral("bareSwitch"));
+        auto *labeledSwitch = window->findChild<QQuickItem *>(QStringLiteral("labeledSwitch"));
+        auto *labeledCheck = window->findChild<QQuickItem *>(QStringLiteral("labeledCheck"));
+        QVERIFY(bareSwitch && labeledSwitch && labeledCheck);
+        discoverTouchScreen(QPoint(180, 300));
+
+        for (QQuickItem *toggle : {bareSwitch, labeledSwitch, labeledCheck}) {
+            QVERIFY(toggle->width() >= 48.0);
+            QVERIFY(toggle->height() >= 48.0);
+            const auto indicator = toggle->property("indicator").value<QQuickItem *>();
+            QVERIFY(indicator != nullptr);
+            QVERIFY(indicator->x() >= 0.0);
+            QVERIFY(indicator->y() >= 0.0);
+            QVERIFY(indicator->x() + indicator->width() <= toggle->width() + 0.5);
+            QVERIFY(indicator->y() + indicator->height() <= toggle->height() + 0.5);
+        }
+
+        // Тап по центру визуального индикатора переключает ровно один раз.
+        const QPoint bareCenter = centerOf(bareSwitch);
+        dragTouch(window, bareCenter, bareCenter);
+        QTRY_VERIFY(bareSwitch->property("checked").toBool());
+        QCOMPARE(window->property("switchClicks").toInt(), 1);
+
+        // Тап по краю 48×48 области индикатора тоже попадает в триггер.
+        dragTouch(window, bareCenter + QPoint(22, 0), bareCenter + QPoint(22, 0));
+        QTRY_VERIFY(!bareSwitch->property("checked").toBool());
+        QCOMPARE(window->property("switchClicks").toInt(), 2);
+
+        // Тап по подписи переключает один раз.
+        const QPoint labelPoint = labeledSwitch->mapToScene(QPointF(labeledSwitch->width() - 16, 24)).toPoint();
+        dragTouch(window, labelPoint, labelPoint);
+        QTRY_VERIFY(labeledSwitch->property("checked").toBool());
+        QCOMPARE(window->property("switchClicks").toInt(), 3);
+
+        // Мышь переключает один раз.
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, centerOf(labeledCheck));
+        QTRY_VERIFY(labeledCheck->property("checked").toBool());
+        QCOMPARE(window->property("checkClicks").toInt(), 1);
+
+        // Вертикальный свайп, начавшийся на переключателе, не переключает его.
+        dragTouch(window, bareCenter, bareCenter + QPoint(0, -90));
+        QTest::qWait(120);
+        QCOMPARE(window->property("switchClicks").toInt(), 3);
+        QVERIFY(!bareSwitch->property("down").toBool());
+    }
+
+    void dialogHeaderHasBalancedPadding()
+    {
+        loadMain();
+        auto *dialog = m_window->findChild<QObject *>(QStringLiteral("categoryDialog"));
+        QVERIFY(dialog != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        auto *contentItem = dialog->property("contentItem").value<QQuickItem *>();
+        auto *header = dialog->property("header").value<QQuickItem *>();
+        QVERIFY(contentItem && header);
+        QVERIFY(!header->childItems().isEmpty());
+        auto *titleText = header->childItems().constFirst();
+        QCOMPARE(titleText->objectName(), QStringLiteral("dialogTitleText"));
+
+        const QRectF dialogRect(dialog->property("x").toReal(), dialog->property("y").toReal(),
+            dialog->property("width").toReal(), dialog->property("height").toReal());
+        const QRectF titleRect = titleText->mapRectToScene(
+            QRectF(0, 0, titleText->width(), titleText->height()));
+        const QRectF contentRect = contentItem->mapRectToScene(
+            QRectF(0, 0, contentItem->width(), contentItem->height()));
+
+        const qreal topGap = titleRect.top() - dialogRect.top();
+        const qreal leftInset = titleRect.left() - dialogRect.left();
+        const qreal contentLeftInset = contentRect.left() - dialogRect.left();
+        const qreal headerContentGap = contentRect.top() - titleRect.bottom();
+        QVERIFY2(topGap >= 14.0 && topGap <= 26.0,
+            qPrintable(QStringLiteral("topGap=%1 headerContentGap=%2").arg(topGap).arg(headerContentGap)));
+        QVERIFY(qAbs(leftInset - contentLeftInset) <= 1.0);
+        QVERIFY2(headerContentGap >= 12.0 && headerContentGap <= 22.0,
+            qPrintable(QStringLiteral("headerContentGap=%1 topGap=%2").arg(headerContentGap).arg(topGap)));
+    }
+
+    void homeSummaryCardAndPaletteContrast()
+    {
+        loadMain();
+        auto *card = m_window->findChild<QQuickItem *>(QStringLiteral("homeSummaryCard"));
+        auto *diaryButton = m_window->findChild<QQuickItem *>(QStringLiteral("homeDiaryButton"));
+        QVERIFY(card && diaryButton);
+        QCOMPARE(diaryButton->property("variant").toString(), QStringLiteral("primary"));
+        QCOMPARE(diaryButton->property("text").toString(), QStringLiteral("Ежедневник"));
+
+        auto *theme = m_engine->singletonInstance<QObject *>(QStringLiteral("ThatDoIt"), QStringLiteral("Theme"));
+        QVERIFY(theme != nullptr);
+        const QColor windowColor = theme->property("window").value<QColor>();
+        const QColor accentColor = theme->property("accent").value<QColor>();
+        QCOMPARE(card->property("color").value<QColor>(), windowColor);
+        QVERIFY(card->property("color").value<QColor>() != accentColor);
+
+        // Слои «жидкого кристалла» повторяют скругление карточки и не перекрывают рамку.
+        const qreal cardRadius = card->property("radius").toReal();
+        int roundedOverlays = 0;
+        for (QQuickItem *child : card->childItems()) {
+            if (!child->property("radius").isValid())
+                continue;
+            ++roundedOverlays;
+            QVERIFY(child->property("radius").toReal() >= cardRadius - 1.5);
+            QVERIFY(child->x() >= 1.0 - 0.01 && child->y() >= 1.0 - 0.01);
+            QVERIFY(child->x() + child->width() <= card->width() - 1.0 + 0.01);
+            QVERIFY(child->y() + child->height() <= card->height() - 1.0 + 0.01);
+        }
+        QCOMPARE(roundedOverlays, 3);
+
+        const QVariantList presets = m_adapter->accentPresets();
+        for (bool dark : {false, true}) {
+            theme->setProperty("dark", dark);
+            for (const QVariant &presetValue : presets) {
+                const QColor presetColor(presetValue.toMap().value(QStringLiteral("color")).toString());
+                theme->setProperty("accentColor", presetColor);
+                const auto luminance = [](const QColor &color) {
+                    const auto channel = [](qreal value) {
+                        return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+                    };
+                    return 0.2126 * channel(color.redF()) + 0.7152 * channel(color.greenF())
+                        + 0.0722 * channel(color.blueF());
+                };
+                const auto contrast = [theme, luminance](const char *first, const char *second) {
+                    const qreal firstLum = luminance(theme->property(first).value<QColor>());
+                    const qreal secondLum = luminance(theme->property(second).value<QColor>());
+                    return (std::max(firstLum, secondLum) + 0.05) / (std::min(firstLum, secondLum) + 0.05);
+                };
+                const qreal accentContrast = contrast("accent", "accentForeground");
+                QVERIFY2(accentContrast >= 4.5,
+                    qPrintable(QStringLiteral("dark=%1 accent=%2 fg=%3 contrast=%4")
+                        .arg(dark).arg(presetColor.name(), theme->property("accentForeground").toString())
+                        .arg(accentContrast)));
+                QVERIFY(contrast("accentHover", "accentForeground") >= 4.5);
+                QVERIFY(contrast("text", "surface") >= 4.5);
+                QVERIFY(contrast("textMuted", "surfaceMuted") >= 4.5);
+                QVERIFY(contrast("accentText", "accentSoft") >= 4.5);
+                QVERIFY(contrast("dangerForeground", "danger") >= 4.5);
+                QVERIFY(contrast("dangerText", "dangerSoft") >= 4.5);
+                const QColor sheen = theme->property("crystalHighlight").value<QColor>();
+                QVERIFY(sheen.redF() > 0.95 && sheen.alphaF() > 0.1 && sheen.alphaF() < 1.0);
+                QVERIFY(theme->property("crystalGlow").value<QColor>().alphaF() > 0.05);
+            }
+        }
     }
 };
 

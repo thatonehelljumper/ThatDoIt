@@ -5,6 +5,8 @@ import QtQuick.Layouts
 Item {
     id: root
 
+    readonly property int pageMargin: width < 400 ? 16 : 20
+
     property string entryId: ""
     property bool backVisible: false
     property string status: ""
@@ -93,9 +95,9 @@ Item {
 
         ColumnLayout {
             id: content
-            x: 20
+            x: root.pageMargin
             y: 20
-            width: parent.width - 40
+            width: parent.width - root.pageMargin * 2
             spacing: 14
 
             RowLayout {
@@ -195,7 +197,7 @@ Item {
                 onAccepted: root.save()
             }
             Text {
-                text: qsTr("При переносе задача не копируется: дата меняется у существующей записи.")
+                text: qsTr("При переносе задача не копируется: дата меняется у существующей задачи.")
                 color: Theme.textMuted
                 wrapMode: Text.Wrap
                 font.pixelSize: 12
@@ -205,7 +207,7 @@ Item {
             Text {
                 visible: root.status !== ""
                 text: root.status
-                color: root.status === qsTr("Сохранено") ? Theme.success : Theme.danger
+                color: root.status === qsTr("Сохранено") ? Theme.success : Theme.dangerText
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
             }

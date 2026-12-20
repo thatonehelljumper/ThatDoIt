@@ -62,6 +62,7 @@ Item {
             spacing: 10
             ColumnLayout {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 spacing: 2
                 Text {
                     text: root.spaceName
@@ -76,6 +77,8 @@ Item {
                         : qsTr("Синхронизируется между вашими устройствами")
                     color: Theme.textMuted
                     font.pixelSize: 11
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
                 }
                 Text {
                     text: appRepository.formatDateLong(root.selectedDate)
@@ -106,6 +109,10 @@ Item {
                 text: qsTr("Выполнено %1 из %2").arg(root.summary.completed).arg(root.summary.total)
                 color: Theme.textMuted
                 font.pixelSize: 13
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignRight
+                Layout.maximumWidth: Math.min(implicitWidth, 140)
+                Layout.minimumWidth: 0
             }
         }
 
@@ -135,7 +142,7 @@ Item {
                 anchors.fill: parent
                 anchors.margins: 6
                 Text {
-                    text: qsTr("Запись выполнена и скрыта")
+                    text: qsTr("Задача выполнена и скрыта")
                     color: Theme.success
                     Layout.fillWidth: true
                     leftPadding: 8
@@ -182,7 +189,7 @@ Item {
                         spacing: 8
                         Text {
                             width: parent.width
-                            text: qsTr("На этот день записей нет")
+                            text: qsTr("На этот день задач нет")
                             color: Theme.text
                             font.pixelSize: 18
                             font.bold: true

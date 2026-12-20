@@ -35,12 +35,19 @@ QString normalizeAccentColor(const QString &value)
     if (!pattern.match(cleaned).hasMatch())
         return {};
     const QString normalized = cleaned.toLower();
-    if (normalized == QStringLiteral("#5856d6")) return QStringLiteral("#625a9f");
-    if (normalized == QStringLiteral("#2b6de8")) return QStringLiteral("#3e6e9e");
-    if (normalized == QStringLiteral("#0d7f74")) return QStringLiteral("#387d75");
-    if (normalized == QStringLiteral("#257a43")) return QStringLiteral("#4b7a57");
-    if (normalized == QStringLiteral("#b4690e")) return QStringLiteral("#96652f");
-    if (normalized == QStringLiteral("#a93b82")) return QStringLiteral("#98577e");
+    if (normalized == QStringLiteral("#5856d6") || normalized == QStringLiteral("#625a9f"))
+        return QStringLiteral("#4b3f8f");
+    if (normalized == QStringLiteral("#2b6de8") || normalized == QStringLiteral("#3e6e9e"))
+        return QStringLiteral("#1d4f8a");
+    if (normalized == QStringLiteral("#0d7f74") || normalized == QStringLiteral("#387d75"))
+        return QStringLiteral("#14655d");
+    if (normalized == QStringLiteral("#257a43") || normalized == QStringLiteral("#4b7a57"))
+        return QStringLiteral("#256636");
+    if (normalized == QStringLiteral("#b4690e") || normalized == QStringLiteral("#96652f"))
+        return QStringLiteral("#7d4f0f");
+    if (normalized == QStringLiteral("#c42b3a")) return QStringLiteral("#a81e2d");
+    if (normalized == QStringLiteral("#a93b82") || normalized == QStringLiteral("#98577e"))
+        return QStringLiteral("#7d3868");
     return normalized;
 }
 
@@ -187,19 +194,19 @@ QVariantList RepositoryAdapter::accentPresets() const
 {
     return {
         QVariantMap{{QStringLiteral("id"), QStringLiteral("indigo")},
-            {QStringLiteral("name"), tr("Индиго")}, {QStringLiteral("color"), QStringLiteral("#625a9f")}},
+            {QStringLiteral("name"), tr("Индиго")}, {QStringLiteral("color"), QStringLiteral("#4b3f8f")}},
         QVariantMap{{QStringLiteral("id"), QStringLiteral("blue")},
-            {QStringLiteral("name"), tr("Синий")}, {QStringLiteral("color"), QStringLiteral("#3e6e9e")}},
+            {QStringLiteral("name"), tr("Синий")}, {QStringLiteral("color"), QStringLiteral("#1d4f8a")}},
         QVariantMap{{QStringLiteral("id"), QStringLiteral("teal")},
-            {QStringLiteral("name"), tr("Бирюзовый")}, {QStringLiteral("color"), QStringLiteral("#387d75")}},
+            {QStringLiteral("name"), tr("Бирюзовый")}, {QStringLiteral("color"), QStringLiteral("#14655d")}},
         QVariantMap{{QStringLiteral("id"), QStringLiteral("green")},
-            {QStringLiteral("name"), tr("Зелёный")}, {QStringLiteral("color"), QStringLiteral("#4b7a57")}},
+            {QStringLiteral("name"), tr("Зелёный")}, {QStringLiteral("color"), QStringLiteral("#256636")}},
         QVariantMap{{QStringLiteral("id"), QStringLiteral("amber")},
-            {QStringLiteral("name"), tr("Янтарный")}, {QStringLiteral("color"), QStringLiteral("#96652f")}},
+            {QStringLiteral("name"), tr("Янтарный")}, {QStringLiteral("color"), QStringLiteral("#7d4f0f")}},
         QVariantMap{{QStringLiteral("id"), QStringLiteral("red")},
-            {QStringLiteral("name"), tr("Красный")}, {QStringLiteral("color"), QStringLiteral("#c42b3a")}},
+            {QStringLiteral("name"), tr("Красный")}, {QStringLiteral("color"), QStringLiteral("#a81e2d")}},
         QVariantMap{{QStringLiteral("id"), QStringLiteral("magenta")},
-            {QStringLiteral("name"), tr("Пурпурный")}, {QStringLiteral("color"), QStringLiteral("#98577e")}},
+            {QStringLiteral("name"), tr("Пурпурный")}, {QStringLiteral("color"), QStringLiteral("#7d3868")}},
     };
 }
 
@@ -240,7 +247,7 @@ QVariantList RepositoryAdapter::devices() const
         {QStringLiteral("current"), true},
         {QStringLiteral("available"), true},
         {QStringLiteral("active"), false},
-        {QStringLiteral("state"), QStringLiteral("Текущее устройство · данные доступны offline")},
+        {QStringLiteral("state"), QStringLiteral("Данные доступны локально")},
         {QStringLiteral("lastSeen"), QStringLiteral("Сейчас")},
         {QStringLiteral("lastSync"), QStringLiteral("—")},
         {QStringLiteral("pending"), false},
@@ -348,14 +355,43 @@ QString RepositoryAdapter::syncStatus() const
     if (!m_syncNode)
         return QStringLiteral("Локальный режим");
     if (!m_syncNode->isRunning())
-        return QStringLiteral("Сеть недоступна · изменения сохраняются на устройстве");
+        return QStringLiteral("Сеть недоступна");
     if (synchronizing())
         return m_transferDescription.isEmpty() ? QStringLiteral("Передача данных…") : m_transferDescription;
     if (!m_pairingCode.isEmpty())
-        return QStringLiteral("Ожидание подтверждения сопряжения");
+        return QStringLiteral("Ожидание сопряжения");
     if (m_syncNode->discoveredPeers().isEmpty())
-        return QStringLiteral("Нет доступных устройств · приложение работает offline");
-    return QStringLiteral("Устройства доступны в локальной сети");
+        return QStringLiteral("Устройства не подключены");
+    return QStringLiteral("Устройства доступны");
+}
+
+QString RepositoryAdapter::pairingCode() const
+{
+    return formatPairingCode(m_pairingCode);
+}
+
+QString RepositoryAdapter::normalizePairingCode(const QString &code) const
+{
+    QString digits;
+    digits.reserve(code.size());
+    for (const QChar character : code) {
+        if (character >= QLatin1Char('0') && character <= QLatin1Char('9'))
+            digits.append(character);
+    }
+    return digits;
+}
+
+QString RepositoryAdapter::formatPairingCode(const QString &code) const
+{
+    const QString digits = normalizePairingCode(code).left(8);
+    if (digits.size() <= 4)
+        return digits;
+    return digits.left(4) + QLatin1Char('-') + digits.mid(4);
+}
+
+bool RepositoryAdapter::isPairingCodeValid(const QString &code) const
+{
+    return normalizePairingCode(code).size() == 8;
 }
 
 bool RepositoryAdapter::networkRunning() const
@@ -665,7 +701,7 @@ bool RepositoryAdapter::moveEntry(const QString &entryId, int direction)
 {
     const auto selected = m_repository->entry(entryId);
     if (!selected || !selected->isTopLevel() || direction == 0)
-        return apply(false, QStringLiteral("Эту запись нельзя переместить."));
+        return apply(false, QStringLiteral("Эту задачу нельзя переместить."));
     const QVector<Entry> values = m_repository->entries(selected->spaceId, selected->date, true);
     QVector<Entry> topLevel;
     for (const Entry &value : values) {
@@ -749,14 +785,14 @@ QVariantMap RepositoryAdapter::conflict(const QString &conflictId) const
 QVariantMap RepositoryAdapter::conflictMap(const Conflict &conflict) const
 {
     static const QHash<QString, QString> fieldLabels{
-        {QStringLiteral("text"), QStringLiteral("Текст записи")},
+        {QStringLiteral("text"), QStringLiteral("Текст задачи")},
         {QStringLiteral("description"), QStringLiteral("Описание")},
         {QStringLiteral("date"), QStringLiteral("Дата")},
         {QStringLiteral("time"), QStringLiteral("Время")},
         {QStringLiteral("position"), QStringLiteral("Позиция")},
-        {QStringLiteral("parent_id"), QStringLiteral("Родительская запись")},
+        {QStringLiteral("parent_id"), QStringLiteral("Родительская задача")},
         {QStringLiteral("completed_at"), QStringLiteral("Выполнение")},
-        {QStringLiteral("deleted_at"), QStringLiteral("Удаление записи")},
+        {QStringLiteral("deleted_at"), QStringLiteral("Удаление задачи")},
         {QStringLiteral("name"), QStringLiteral("Название пространства")},
         {QStringLiteral("sync_scope"), QStringLiteral("Режим синхронизации")},
         {QStringLiteral("replace"), QStringLiteral("Принятие состояния ежедневника")},
@@ -783,7 +819,7 @@ QVariantMap RepositoryAdapter::conflictMap(const Conflict &conflict) const
         const QJsonValue value = CausalMerge::mutationValue(valueOperation);
         QString valueText;
         if (conflict.field == QStringLiteral("deleted_at"))
-            valueText = value.isNull() ? QStringLiteral("Восстановить запись") : QStringLiteral("Удалить запись");
+            valueText = value.isNull() ? QStringLiteral("Восстановить задачу") : QStringLiteral("Удалить задачу");
         else if (conflict.field == QStringLiteral("completed_at"))
             valueText = value.isNull() ? QStringLiteral("Не выполнено") : QStringLiteral("Выполнено");
         else if (value.isNull() || value.isUndefined())
@@ -813,7 +849,7 @@ QVariantMap RepositoryAdapter::conflictMap(const Conflict &conflict) const
         {QStringLiteral("spaceId"), conflict.spaceId},
         {QStringLiteral("spaceName"), spaceValue ? spaceValue->name : QStringLiteral("Пространство")},
         {QStringLiteral("entryId"), conflict.entityId},
-        {QStringLiteral("entryTitle"), entryValue ? entryValue->text : QStringLiteral("Запись %1…").arg(conflict.entityId.left(8))},
+        {QStringLiteral("entryTitle"), entryValue ? entryValue->text : QStringLiteral("Задача %1…").arg(conflict.entityId.left(8))},
         {QStringLiteral("field"), conflict.field},
         {QStringLiteral("fieldLabel"), fieldLabel},
         {QStringLiteral("createdAt"), formatDateTimeRu(conflict.createdAt, QStringLiteral("d MMM yyyy, HH:mm"))},
@@ -928,8 +964,11 @@ bool RepositoryAdapter::requestPairing(const QString &deviceId, const QString &c
     for (const DiscoveredPeer &peer : peers) {
         if (peer.deviceId != deviceId)
             continue;
+        const QString digits = normalizePairingCode(code);
+        if (digits.size() != 8)
+            return apply(false, QStringLiteral("Код сопряжения должен содержать 8 цифр."));
         QString error;
-        return apply(m_syncNode->requestPairing(peer, code.trimmed(), &error), error);
+        return apply(m_syncNode->requestPairing(peer, digits, &error), error);
     }
     return apply(false, QStringLiteral("Устройство больше не доступно в локальной сети."));
 }
@@ -1143,7 +1182,7 @@ void RepositoryAdapter::configureSync(bool automaticSync)
         [this](const QString &deviceId, const QString &deviceName) {
             m_revokedDuringSync.insert(deviceId);
             addNotification(QStringLiteral("revoked"), QStringLiteral("Сопряжение отозвано"),
-                QStringLiteral("%1 удалил это устройство из сопряжённых. Автоматическая синхронизация с ним остановлена; записи сохранены. Для повторного обмена выполните сопряжение по новому коду.")
+                QStringLiteral("%1 удалил это устройство из сопряжённых. Автоматическая синхронизация с ним остановлена; задачи сохранены. Для повторного обмена выполните сопряжение по новому коду.")
                     .arg(deviceName), deviceId);
         });
     connect(m_syncNode, &LanSyncNode::diarySnapshotOffered, this,

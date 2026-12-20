@@ -30,15 +30,14 @@ Dialog {
     width: Math.min(preferredWidth, parent ? parent.width - 32 : preferredWidth)
 
     header: Item {
-        implicitHeight: control.title !== "" ? titleText.implicitHeight + 2 : 0
+        implicitHeight: control.title !== "" ? titleText.y + titleText.implicitHeight : 0
 
         Text {
             id: titleText
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.leftMargin: control.leftPadding
-            anchors.rightMargin: control.rightPadding
-            anchors.bottom: parent.bottom
+            objectName: "dialogTitleText"
+            x: control.leftPadding
+            y: 16
+            width: control.width - control.leftPadding - control.rightPadding
             visible: control.title !== ""
             text: control.title
             color: Theme.text

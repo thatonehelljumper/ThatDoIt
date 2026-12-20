@@ -41,7 +41,7 @@ Rectangle {
             }
         }
         Text {
-            text: qsTr("Завершённые записи остаются в счётчике дня.")
+            text: qsTr("Завершённые задачи остаются в счётчике дня.")
             color: Theme.textMuted
             wrapMode: Text.Wrap
             font.pixelSize: 12
@@ -62,7 +62,7 @@ Rectangle {
 
                 Text {
                     visible: root.historyModel.length === 0
-                    text: qsTr("Дней с записями пока нет.\nСоздайте запись на любую дату через Планировщик.")
+                    text: qsTr("Дней с задачами пока нет.\nСоздайте задачу на любую дату через Планировщик.")
                     color: Theme.textMuted
                     wrapMode: Text.Wrap
                     Layout.fillWidth: true

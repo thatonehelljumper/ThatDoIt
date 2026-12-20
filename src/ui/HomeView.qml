@@ -5,6 +5,8 @@ import QtQuick.Layouts
 Item {
     id: root
 
+    readonly property int pageMargin: width < 600 ? 16 : 24
+
     property var upcomingModel: {
         appRepository.revision
         return appRepository.upcoming(Qt.formatDate(new Date(), "yyyy-MM-dd"), 6)
@@ -34,36 +36,69 @@ Item {
 
         ColumnLayout {
             id: content
-            x: 24
-            y: 24
-            width: Math.min(parent.width - 48, 900)
+            x: root.pageMargin
+            y: root.pageMargin
+            width: Math.min(parent.width - root.pageMargin * 2, 900)
             spacing: 22
 
-            ColumnLayout {
-                spacing: 5
-                Text {
-                    text: qsTr("С чего начнём?")
-                    color: Theme.text
-                    font.pixelSize: 30
-                    font.bold: true
-                }
-                Text {
-                    text: qsTr("%1, вот ваши планы на сегодня.").arg(appRepository.profileName)
-                    color: Theme.textMuted
-                    font.pixelSize: 15
-                }
+            Text {
+                text: qsTr("С чего начнём?")
+                color: Theme.text
+                font.pixelSize: 30
+                font.bold: true
             }
 
             Rectangle {
+                id: summaryCard
+                objectName: "homeSummaryCard"
                 Layout.fillWidth: true
                 implicitHeight: summaryColumn.implicitHeight + 36
                 radius: Theme.radiusLarge
-                color: Theme.heroBackground
+                color: Theme.window
+                border.width: 1
+                border.color: Theme.crystalBorder
+                clip: true
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 1
+                    radius: Math.max(0, summaryCard.radius - 1)
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.0; color: Theme.crystalGlow }
+                        GradientStop { position: 0.72; color: Theme.withAlpha(Theme.accent, 0) }
+                        GradientStop { position: 1.0; color: Theme.crystalGlow }
+                    }
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 1
+                    radius: Math.max(0, summaryCard.radius - 1)
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: Theme.crystalSurface }
+                        GradientStop { position: 1.0; color: Theme.crystalSurfaceEnd }
+                    }
+                }
+
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 1
+                    radius: Math.max(0, summaryCard.radius - 1)
+                    height: Math.min(30, summaryCard.height / 3)
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: Theme.crystalHighlight }
+                        GradientStop { position: 0.35; color: Theme.crystalSheen }
+                        GradientStop { position: 1.0; color: Theme.withAlpha("#ffffff", 0) }
+                    }
+                }
 
                 ColumnLayout {
                     id: summaryColumn
                     anchors.fill: parent
-                    anchors.margins: 18
+                    anchors.margins: summaryCard.width < 380 ? 14 : 18
                     spacing: 14
 
                     GridLayout {
@@ -77,26 +112,28 @@ Item {
                             Layout.fillWidth: true
                             Text {
                                 text: qsTr("Сегодня")
-                                color: Theme.withAlpha(Theme.heroForeground, 0.85)
+                                color: Theme.textMuted
                                 font.pixelSize: 13
                             }
                             Text {
                                 text: qsTr("Выполнено %1 из %2").arg(root.todaySummary.completed).arg(root.todaySummary.total)
-                                color: Theme.heroForeground
+                                color: Theme.text
                                 font.pixelSize: 24
                                 font.bold: true
                             }
                             Text {
                                 text: root.todaySummary.total === root.todaySummary.completed && root.todaySummary.total > 0
-                                    ? qsTr("Все записи выполнены — отличная работа!")
-                                    : qsTr("Двигайтесь в своём темпе, по одному пункту.")
-                                color: Theme.withAlpha(Theme.heroForeground, 0.9)
+                                    ? qsTr("Все задачи выполнены!")
+                                    : qsTr("По одному пункту за раз.")
+                                color: Theme.textMuted
                                 wrapMode: Text.Wrap
                                 Layout.fillWidth: true
                             }
                         }
                         AppButton {
+                            objectName: "homeDiaryButton"
                             text: qsTr("Ежедневник")
+                            variant: "primary"
                             onClicked: root.todayRequested()
                             Layout.alignment: summaryGrid.width >= 430
                                 ? Qt.AlignVCenter | Qt.AlignRight
@@ -109,11 +146,13 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 Text {
-                    text: qsTr("Ближайшие записи")
+                    text: qsTr("Ближайшие задачи")
                     color: Theme.text
                     font.pixelSize: 20
                     font.bold: true
+                    elide: Text.ElideRight
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                 }
                 AppButton {
                     text: qsTr("+ Добавить задачу")
@@ -131,7 +170,7 @@ Item {
                 border.color: Theme.border
                 Text {
                     anchors.centerIn: parent
-                    text: qsTr("Невыполненных записей нет. Можно добавить задачу.")
+                    text: qsTr("Невыполненных задач нет.")
                     color: Theme.textMuted
                 }
             }

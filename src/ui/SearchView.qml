@@ -31,7 +31,7 @@ Item {
         AppField {
             id: searchField
             Layout.fillWidth: true
-            placeholderText: qsTr("Название или описание записи")
+            placeholderText: qsTr("Название или описание задачи")
             onAccepted: forceActiveFocus()
         }
         Text {
