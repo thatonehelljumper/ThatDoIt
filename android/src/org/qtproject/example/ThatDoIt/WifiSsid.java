@@ -10,6 +10,7 @@ import android.net.NetworkCapabilities;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import java.util.ArrayList;
 
 public final class WifiSsid {
     private static long lastPermissionRequestMs = 0L;
@@ -40,29 +41,37 @@ public final class WifiSsid {
                     info = (WifiInfo) transportInfo;
             }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1
-                    && activity.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+            final boolean locationMissing = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1
+                && activity.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                    != PackageManager.PERMISSION_GRANTED;
+            final ArrayList<String> missingPermissions = new ArrayList<>();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    && activity.checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES)
                         != PackageManager.PERMISSION_GRANTED) {
-                if (requestPermission) {
-                    final long now = System.currentTimeMillis();
-                    if (now - lastPermissionRequestMs > 30000L) {
-                        lastPermissionRequestMs = now;
-                        activity.runOnUiThread(new Runnable() {
-                            @Override
-                            public void run() {
-                                try {
-                                    activity.requestPermissions(new String[] {
-                                        Manifest.permission.ACCESS_FINE_LOCATION,
-                                        Manifest.permission.ACCESS_COARSE_LOCATION
-                                    }, PERMISSION_REQUEST_CODE);
-                                } catch (Throwable ignored) {
-                                }
-                            }
-                        });
-                    }
-                }
-                return "";
+                missingPermissions.add(Manifest.permission.NEARBY_WIFI_DEVICES);
             }
+            if (locationMissing) {
+                missingPermissions.add(Manifest.permission.ACCESS_FINE_LOCATION);
+                missingPermissions.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+            }
+            if (!missingPermissions.isEmpty() && requestPermission) {
+                final long now = System.currentTimeMillis();
+                if (now - lastPermissionRequestMs > 30000L) {
+                    lastPermissionRequestMs = now;
+                    activity.runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                activity.requestPermissions(
+                                    missingPermissions.toArray(new String[0]), PERMISSION_REQUEST_CODE);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+                }
+            }
+            if (locationMissing)
+                return "";
 
             if (info == null) {
                 final WifiManager wifi = (WifiManager) context.getSystemService(Context.WIFI_SERVICE);
